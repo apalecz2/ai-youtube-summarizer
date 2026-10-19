@@ -192,6 +192,74 @@ def process_job(job: dict) -> str:
     return JobResult.DONE
 
 
+# How many times a video Gemini can't read yet is retried (an hour apart) before it's
+# recorded as failed — e.g. a live stream that just ended and is still processing.
+_UNREADABLE_RETRIES = 4
+
+
+def _gemini_cannot_read(e: Exception) -> bool:
+    """Gemini rejected the video itself (400 INVALID_ARGUMENT) rather than failing
+    to answer: live streams, premieres, private/removed videos and videos still
+    processing all look like this. Not worth retrying immediately, and not an outage."""
+    return "INVALID_ARGUMENT" in str(e)
+
+
+def _handle_unreadable(job: dict, title: str, err: Exception, *, stage: str) -> str:
+    """Work out WHY Gemini can't read this video and treat each case the way the main
+    path would: skip live streams, retry premieres/just-ended streams later, fail
+    private/removed videos. A single metadata lookup tells them apart (it's one
+    request, only made for videos that already failed, so it adds ~no YouTube load)."""
+    video_id = job["video_id"]
+    jid = job.get("id")
+    attempts = int(job.get("attempts", 0)) + 1
+
+    live_status: Optional[str] = None
+    lookup_error: Optional[Exception] = None
+    try:
+        info = fetcher.extract_info(video_id)
+        live_status = info.get("live_status")
+        meta = fetcher.metadata_from_info(info)
+        repos.update_video_metadata(video_id, title=meta["title"], channel_name=meta["channel"],
+                                    duration=meta["duration"] or None)
+    except Exception as e:  # noqa: BLE001
+        lookup_error = e
+
+    if live_status == "is_live":
+        repos.set_video_status(video_id, "skipped", "currently live")
+        events.log("info", "job", "skipped: currently live (Gemini can't read a live stream)",
+                   video_id=video_id, job_id=jid)
+        return JobResult.SKIPPED
+    if live_status == "is_upcoming":
+        repos.set_video_status(video_id, "queued", "upcoming premiere")
+        events.log("info", "job", "upcoming premiere — will check again later", video_id=video_id, job_id=jid)
+        return JobResult.RETRY_LATER
+
+    # Private / removed / region-blocked: YouTube itself says so, so it won't get better.
+    if lookup_error is not None and not gate.is_block_error(lookup_error):
+        reason = f"video unavailable — {type(lookup_error).__name__}: {lookup_error}"
+        events.log("error", "job", reason[:500], video_id=video_id, job_id=jid)
+        repos.set_video_status(video_id, "failed", reason[:1000])
+        send_failure_email(subject=f"Video Unavailable: {title}", error_message=reason,
+                           stage=f"direct video ({stage})", video_id=video_id, job=job)
+        return JobResult.FAILED
+
+    # Not live, not unavailable (or we couldn't tell): most likely a stream that just
+    # ended and isn't readable yet. Try again later a few times before giving up.
+    if attempts < _UNREADABLE_RETRIES:
+        note = f"not readable by Gemini yet ({live_status or 'unknown status'}) — retrying later"
+        repos.set_video_status(video_id, "queued", note)
+        events.log("info", "job", f"{note} (try {attempts}/{_UNREADABLE_RETRIES})",
+                   video_id=video_id, job_id=jid)
+        return JobResult.RETRY_LATER
+    reason = (f"direct video summary failed — Gemini can't read this video after {attempts} tries "
+              f"(status: {live_status or 'unknown'}): {str(err)[:300]}")
+    events.log("error", "job", reason[:500], video_id=video_id, job_id=jid)
+    repos.set_video_status(video_id, "failed", reason[:1000])
+    send_failure_email(subject=f"Direct Video Summary Failed: {title}", error_message=reason,
+                       stage=f"direct video ({stage})", video_id=video_id, job=job)
+    return JobResult.FAILED
+
+
 def process_job_fallback(job: dict) -> str:
     """Same job, but without touching YouTube: Gemini reads the video from its URL.
     Used while the main fetch path is suspended, and for the video(s) that tripped a
@@ -217,13 +285,10 @@ def process_job_fallback(job: dict) -> str:
             duration = video_llm.probe_duration(video_id)
         except LLMRateLimited:
             raise
-        except Exception as e:  # noqa: BLE001 - private / removed / live / unreachable
-            reason = f"direct video summary failed — couldn't read the video via Gemini: {type(e).__name__}: {e}"
-            events.log("error", "job", reason[:500], video_id=video_id, job_id=job.get("id"))
-            repos.set_video_status(video_id, "failed", reason[:1000])
-            send_failure_email(subject=f"Direct Video Summary Failed: {title}", error_message=reason,
-                               stage="direct video (sizing)", video_id=video_id, job=job)
-            return JobResult.FAILED
+        except Exception as e:  # noqa: BLE001
+            if _gemini_cannot_read(e):
+                return _handle_unreadable(job, title, e, stage="sizing")
+            raise   # network / 5xx etc.: let the worker retry the job
         repos.update_video_metadata(video_id, duration=duration)
 
     if 0 < duration < config.MIN_DURATION_SECONDS:
@@ -243,12 +308,9 @@ def process_job_fallback(job: dict) -> str:
     except LLMRateLimited:
         raise
     except Exception as e:  # noqa: BLE001
-        reason = f"direct video summary failed — {type(e).__name__}: {e}"
-        events.log("error", "job", reason[:500], video_id=video_id, job_id=job.get("id"))
-        repos.set_video_status(video_id, "failed", reason[:1000])
-        send_failure_email(subject=f"Direct Video Summary Failed: {title}", error_message=reason,
-                           stage="direct video (summarization)", video_id=video_id, job=job)
-        return JobResult.FAILED
+        if _gemini_cannot_read(e):
+            return _handle_unreadable(job, title, e, stage="summarization")
+        raise   # transient (network, 5xx, all models busy): the worker retries, then fails it
 
     repos.save_summary(video_id, summary_md, detail_level=detail_level, model=f"{model} (direct video)")
     repos.set_video_status(video_id, "summarized")

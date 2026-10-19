@@ -14,7 +14,7 @@ import time
 import traceback
 
 from app import events
-from app.config import (FETCH_JITTER_MIN_SECONDS, FETCH_JITTER_MAX_SECONDS,
+from app.config import (FETCH_JITTER_MIN_SECONDS, FETCH_JITTER_MAX_SECONDS, JOB_TIMEOUT_MINUTES,
                         RESUME_SPREAD_MAX_MINUTES, RESUME_SPREAD_SECONDS_PER_JOB)
 from app.db import repos
 from app.jobs import JobResult, process_job, process_job_fallback, send_failure_email
@@ -40,6 +40,13 @@ _CRASH_RESTART_DELAY_SECONDS = 5
 # pointless when we aren't calling YouTube; Gemini's own limits are enforced by the
 # token limiter in llm/provider.py.
 _FALLBACK_GAP_SECONDS = 3
+
+# While a job runs, refresh the heartbeat this often.
+_HEARTBEAT_EVERY_SECONDS = 20
+
+
+class JobTimeout(Exception):
+    """A job ran longer than JOB_TIMEOUT_MINUTES and was abandoned."""
 
 
 class Worker:
@@ -169,6 +176,25 @@ class Worker:
         finally:
             events.end_job()
 
+    async def _run_blocking(self, fn, job: dict):
+        """Run a blocking job function in a thread, but never wait on it forever.
+        Python can't kill a thread, so on timeout the thread is abandoned (it will
+        finish or die on its own) and JobTimeout is raised so the worker moves on.
+        While waiting, the heartbeat is refreshed: a long job is not a wedged loop."""
+        task = asyncio.ensure_future(asyncio.to_thread(fn, job))
+        # If we abandon it, don't let a late exception become "never retrieved" noise.
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        deadline = time.time() + JOB_TIMEOUT_MINUTES * 60
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=_HEARTBEAT_EVERY_SECONDS)
+            if done:
+                return task.result()
+            self._last_heartbeat = time.time()
+            if time.time() > deadline:
+                raise JobTimeout(f"job exceeded {JOB_TIMEOUT_MINUTES} minutes")
+            if self._stop.is_set():
+                raise asyncio.CancelledError()
+
     async def _handle(self, job: dict) -> None:
         video_id = job["video_id"]
 
@@ -178,7 +204,7 @@ class Worker:
             return
 
         try:
-            result = await asyncio.to_thread(process_job, job)
+            result = await self._run_blocking(process_job, job)
         except gate.BlockedError as e:
             await self._on_blocked(job, e)
             return
@@ -213,7 +239,7 @@ class Worker:
 
     async def _process_fallback(self, job: dict) -> None:
         try:
-            result = await asyncio.to_thread(process_job_fallback, job)
+            result = await self._run_blocking(process_job_fallback, job)
         except Exception as e:  # noqa: BLE001
             self._on_error(job, e)
             return
@@ -234,7 +260,9 @@ class Worker:
     def _on_error(self, job: dict, e: Exception) -> None:
         video_id = job["video_id"]
         detail = f"{type(e).__name__}: {e}"
-        attempts = int(job.get("attempts", 0))
+        attempts = int(job.get("attempts", 0)) + 1   # claim_due_job returns the row before it counted this try
+        if isinstance(e, JobTimeout):
+            detail = f"JobTimeout: {e} (the stuck call was abandoned)"
         if isinstance(e, LLMRateLimited):
             # Gemini quota, not this video's fault: retry later without using up an
             # attempt. For a spent daily quota that's after the midnight-Pacific reset.
@@ -266,7 +294,7 @@ class Worker:
 
     def _finish(self, job: dict, result: str) -> None:
         if result == JobResult.RETRY_LATER:
-            repos.reschedule_job(job["id"], int(time.time()) + _RETRY_LATER_SECONDS, "retry later (upcoming)")
+            repos.reschedule_job(job["id"], int(time.time()) + _RETRY_LATER_SECONDS, "retry later")
         else:
             repos.complete_job(job["id"])
         events.log("info" if result in (JobResult.DONE, JobResult.SKIPPED, JobResult.RETRY_LATER) else "warn",

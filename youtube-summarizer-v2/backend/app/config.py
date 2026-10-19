@@ -106,6 +106,13 @@ GEMINI_MODEL_CHAIN = _model_chain(
     "gemini-3.8-flash:20,gemini-3.7-flash:20,gemini-3.6-flash:20,gemini-3.5-flash-lite:500",
 )
 
+# ── Timeouts: nothing may be able to hang the worker ──────────
+# One Gemini request (a video slice can legitimately take a few minutes).
+GEMINI_REQUEST_TIMEOUT_SECONDS = _int("GEMINI_REQUEST_TIMEOUT_SECONDS", 420)
+# Hard cap on a whole job. If it's exceeded the worker stops waiting, retries the
+# job later (counting an attempt) and moves on; the stuck thread is abandoned.
+JOB_TIMEOUT_MINUTES = _int("JOB_TIMEOUT_MINUTES", 90)
+
 # ── Gemini limits / direct-video fallback ─────────────────────
 # Per-model input-token budget per minute (provider quota is 250k), and the share
 # of it we allow ourselves to use, so estimates that run a little low don't 429.

@@ -24,6 +24,7 @@ from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 from google import genai
+from google.genai import types
 
 from app import config, events
 from app.config import GEMINI_API_KEY
@@ -64,7 +65,9 @@ def _get_client() -> genai.Client:
     if _client is None:
         if not GEMINI_API_KEY:
             raise RuntimeError("GEMINI_API_KEY not set")
-        _client = genai.Client(api_key=GEMINI_API_KEY)
+        # Without a timeout one stuck connection blocks the worker forever.
+        _client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(
+            timeout=config.GEMINI_REQUEST_TIMEOUT_SECONDS * 1000))
     return _client
 
 
