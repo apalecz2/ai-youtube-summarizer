@@ -80,14 +80,41 @@ export interface ChannelFilter {
   action: string;
 }
 
-export interface SearchResult {
+export type LibrarySource = "title" | "summary" | "transcript";
+
+/** One summarized video in the Library. `title_hl` / `snippet` wrap matched
+ * terms in … (see `Highlighted`). */
+export interface LibraryItem {
+  id: number;
   video_id: string;
-  rank: number;
-  sources: string;
-  snippet: string;
+  detail_level: number;
+  model: string | null;
+  created_at: number;
   title: string | null;
   channel_name: string | null;
+  channel_id: string | null;
   url: string | null;
+  duration: number | null;
+  published_at: number | null;
+  rank: number | null;
+  sources: LibrarySource[];
+  has_quiz: boolean;
+  title_hl: string | null;
+  snippet: string | null;
+  snippet_source: "summary" | "transcript" | null;
+}
+
+export interface LibraryResponse {
+  query: string;
+  terms: string[];
+  total: number;
+  results: LibraryItem[];
+}
+
+export interface LibraryFacets {
+  total: number;
+  channels: { name: string; count: number; latest: number }[];
+  detail_levels: Record<string, number>;
 }
 
 export interface BackoffStatus {

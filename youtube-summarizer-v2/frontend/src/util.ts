@@ -55,3 +55,20 @@ export function fmtBytes(n?: number | null): string {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return `${v.toFixed(i ? 1 : 0)} ${u[i]}`;
 }
+
+/** Calendar date only, e.g. "Mar 4, 2026". */
+export function fmtDay(epoch?: number | null): string {
+  if (!epoch) return "";
+  return new Date(epoch * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+/** Coarse "5m ago" / "3h ago" / "2d ago" / date for older items. */
+export function fmtAgo(epoch?: number | null, now = Math.floor(Date.now() / 1000)): string {
+  if (!epoch) return "";
+  const d = Math.max(0, now - epoch);
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)}m ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
+  if (d < 30 * 86400) return `${Math.floor(d / 86400)}d ago`;
+  return fmtDay(epoch);
+}

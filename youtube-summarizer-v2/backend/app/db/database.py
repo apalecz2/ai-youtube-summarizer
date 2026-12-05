@@ -192,14 +192,15 @@ def init_db() -> None:
         c.execute("CREATE INDEX IF NOT EXISTS idx_events_video ON events(video_id)")
 
         # ── FTS5 search indexes ───────────────────────────────
-        c.execute("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS transcripts_fts
-            USING fts5(video_id UNINDEXED, text, content='transcripts', content_rowid='rowid')
-        """)
-        c.execute("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS summaries_fts
-            USING fts5(video_id UNINDEXED, summary_md, content='summaries', content_rowid='id')
-        """)
+        # All three use the porter stemmer so "learning" finds "learn"/"learned".
+        # Installs created before stemming (or before videos_fts existed) get
+        # their index dropped, recreated and rebuilt from the base table once.
+        _ensure_fts(c, "transcripts_fts",
+                    "video_id UNINDEXED, text, content='transcripts', content_rowid='rowid'")
+        _ensure_fts(c, "summaries_fts",
+                    "video_id UNINDEXED, summary_md, content='summaries', content_rowid='id'")
+        _ensure_fts(c, "videos_fts",
+                    "title, channel_name, content='videos', content_rowid='rowid'")
 
         # Keep FTS in sync via triggers.
         c.executescript("""
@@ -224,4 +225,33 @@ def init_db() -> None:
                 INSERT INTO summaries_fts(summaries_fts, rowid, video_id, summary_md) VALUES ('delete', old.id, old.video_id, old.summary_md);
                 INSERT INTO summaries_fts(rowid, video_id, summary_md) VALUES (new.id, new.video_id, new.summary_md);
             END;
+
+            CREATE TRIGGER IF NOT EXISTS videos_fts_ai AFTER INSERT ON videos BEGIN
+                INSERT INTO videos_fts(rowid, title, channel_name) VALUES (new.rowid, new.title, new.channel_name);
+            END;
+            CREATE TRIGGER IF NOT EXISTS videos_fts_ad AFTER DELETE ON videos BEGIN
+                INSERT INTO videos_fts(videos_fts, rowid, title, channel_name) VALUES ('delete', old.rowid, old.title, old.channel_name);
+            END;
+            -- Only title/channel changes touch the index (status updates are frequent).
+            CREATE TRIGGER IF NOT EXISTS videos_fts_au AFTER UPDATE OF title, channel_name ON videos BEGIN
+                INSERT INTO videos_fts(videos_fts, rowid, title, channel_name) VALUES ('delete', old.rowid, old.title, old.channel_name);
+                INSERT INTO videos_fts(rowid, title, channel_name) VALUES (new.rowid, new.title, new.channel_name);
+            END;
         """)
+
+        c.execute("CREATE INDEX IF NOT EXISTS idx_videos_channel_name ON videos(channel_name)")
+
+
+_FTS_TOKENIZER = "porter unicode61 remove_diacritics 2"
+
+
+def _ensure_fts(c: sqlite3.Cursor, name: str, columns: str) -> None:
+    """Create an external-content FTS5 table with the current tokenizer, migrating
+    (drop + recreate + rebuild from the content table) if it predates it."""
+    row = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+    if row and "porter" in (row["sql"] or ""):
+        return
+    if row:
+        c.execute(f"DROP TABLE {name}")
+    c.execute(f"CREATE VIRTUAL TABLE {name} USING fts5({columns}, tokenize='{_FTS_TOKENIZER}')")
+    c.execute(f"INSERT INTO {name}({name}) VALUES ('rebuild')")

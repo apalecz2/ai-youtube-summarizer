@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { SummaryListItem, Video } from "../types";
 import { fmtDate, fmtDuration, isRateLimited } from "../util";
+
+const RECENT = 10;
 
 export default function SummariesPage() {
   const [items, setItems] = useState<SummaryListItem[]>([]);
@@ -11,11 +13,13 @@ export default function SummariesPage() {
   const [url, setUrl] = useState("");
   const [detail, setDetail] = useState(2);
   const [msg, setMsg] = useState("");
+  const [quickQ, setQuickQ] = useState("");
+  const navigate = useNavigate();
 
   // Silent refresh — keeps Recent summaries / failures live as the backend
   // processes the queue, without flashing the "Loading…" state each time.
   const refresh = () => {
-    api.listSummaries().then((r) => setItems(r.summaries)).catch(() => {}).finally(() => setLoading(false));
+    api.listSummaries(RECENT).then((r) => setItems(r.summaries)).catch(() => {}).finally(() => setLoading(false));
     api.listVideos("failed").then((r) => setFailures(r.videos)).catch(() => setFailures([]));
   };
   useEffect(() => {
@@ -135,7 +139,27 @@ export default function SummariesPage() {
         </>
       )}
 
-      <h3>Recent summaries</h3>
+      <div className="row" style={{ justifyContent: "space-between", marginTop: 8 }}>
+        <h3 style={{ margin: 0 }}>Recent summaries</h3>
+        <Link to="/library">Browse & filter all in Library →</Link>
+      </div>
+      <form
+        className="row"
+        style={{ margin: "10px 0 14px" }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          navigate(quickQ.trim() ? `/library?q=${encodeURIComponent(quickQ.trim())}` : "/library");
+        }}
+      >
+        <input
+          type="search"
+          style={{ flex: 1 }}
+          placeholder="Search all summaries & transcripts…"
+          value={quickQ}
+          onChange={(e) => setQuickQ(e.target.value)}
+        />
+        <button>Search</button>
+      </form>
       {loading && <p className="muted">Loading…</p>}
       {!loading && items.length === 0 && (
         <div className="empty">No summaries yet. Add channels or summarize a URL above.</div>
@@ -149,6 +173,9 @@ export default function SummariesPage() {
           </div>
         </Link>
       ))}
+      {items.length >= RECENT && (
+        <p style={{ textAlign: "center" }}><Link to="/library">See all summaries →</Link></p>
+      )}
     </>
   );
 }

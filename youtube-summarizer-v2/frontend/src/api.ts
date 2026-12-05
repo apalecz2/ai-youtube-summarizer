@@ -4,7 +4,7 @@
  */
 import type {
   AppEvent, Diagnostics, JobRow, VideoTrace,
-  Channel, ChannelFilter, Quiz, SearchResult, SummaryListItem,
+  Channel, ChannelFilter, LibraryFacets, LibraryResponse, Quiz, SummaryListItem,
   SystemStatus, Transcript, Video, VideoDetail,
 } from "./types";
 
@@ -56,7 +56,8 @@ export const api = {
     req<{ videos: Video[] }>(`/videos${status ? `?status=${status}` : ""}`),
   getVideo: (id: string) => req<VideoDetail>(`/videos/${id}`),
   getTranscript: (id: string) => req<Transcript>(`/transcripts/${id}`),
-  search: (q: string) => req<{ query: string; results: SearchResult[] }>(`/search?q=${encodeURIComponent(q)}`),
+  library: (params: URLSearchParams) => req<LibraryResponse>(`/library?${params}`),
+  libraryFacets: () => req<LibraryFacets>("/library/facets"),
   getQuiz: (id: string) => req<Quiz>(`/videos/${id}/quiz`),
   makeQuiz: (id: string, n = 5) => req<Quiz>(`/videos/${id}/quiz?num_questions=${n}`, { method: "POST" }),
 

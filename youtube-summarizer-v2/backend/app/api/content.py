@@ -1,6 +1,10 @@
 """Browsing + search + quizzes over stored summaries/transcripts (item 2)."""
+import time
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app import search_query
 from app.db import repos
 from app.llm.quiz import generate_quiz
 from app.security import require_auth
@@ -50,7 +54,56 @@ def get_transcript(video_id: str):
 
 @router.get("/search")
 def search(q: str = Query(..., min_length=2), limit: int = Query(30, le=100)):
-    return {"query": q, "results": repos.search(q, limit=limit)}
+    """Legacy simple search (kept for API compatibility; the UI uses /library)."""
+    parsed = search_query.parse(q)
+    return {"query": q, "results": repos.search(parsed.match, limit=limit) if parsed.match else []}
+
+
+_WITHIN_SECONDS = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400, "1y": 365 * 86400}
+
+
+@router.get("/library")
+def library(
+    q: str = "",
+    scope: list[Literal["title", "summary", "transcript"]] = Query(default=list(repos.LIBRARY_SOURCES)),
+    channel: list[str] = Query(default=[]),
+    date_field: Literal["summarized", "published"] = "summarized",
+    within: Literal["24h", "7d", "30d", "90d", "1y"] | None = None,
+    since: int | None = None,
+    until: int | None = None,
+    min_duration: int | None = Query(None, ge=0),
+    max_duration: int | None = Query(None, ge=0),
+    detail: int | None = Query(None, ge=1, le=3),
+    has_quiz: bool | None = None,
+    sort: Literal["relevance", "newest", "oldest", "published", "longest", "shortest", "title"] | None = None,
+    limit: int = Query(30, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    """Browse + search summarized videos in one call.
+
+    `q` supports: plain words (all must match, stemmed), "exact phrases",
+    -excluded words, prefix* and a OR b. `scope` picks which of title (incl.
+    channel name), summary and transcript are searched. Everything else is a
+    filter. Defaults to relevance order when searching, newest otherwise.
+    Matched text in `title_hl`/`snippet` is wrapped in ….
+    """
+    parsed = search_query.parse(q)
+    if within:
+        since = int(time.time()) - _WITHIN_SECONDS[within]
+    result = repos.search_library(
+        match=parsed.match, exclude=parsed.exclude, sources=tuple(scope), channels=channel,
+        date_field=date_field, since=since, until=until,
+        min_duration=min_duration, max_duration=max_duration,
+        detail_level=detail, has_quiz=has_quiz,
+        sort=sort or ("relevance" if parsed.match else "newest"),
+        limit=limit, offset=offset,
+    )
+    return {"query": q, "terms": parsed.terms, **result}
+
+
+@router.get("/library/facets")
+def library_facets():
+    return repos.library_facets()
 
 
 @router.get("/videos/{video_id}/quiz")

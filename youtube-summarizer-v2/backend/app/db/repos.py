@@ -285,6 +285,205 @@ def search(query: str, limit: int = 30) -> list[dict]:
         return [dict(r) for r in rows]
 
 
+# ── Library (filtered/sorted browse + full-text search) ───────
+# Highlight markers for matched terms: control characters can't collide with
+# real title/summary text (titles often contain "[4K]"-style brackets).
+HL_OPEN, HL_CLOSE = "\x02", "\x03"
+
+LIBRARY_SOURCES = ("title", "summary", "transcript")
+
+# How much a hit in each source counts towards relevance (bm25 is negative;
+# more negative = better). A title hit is a much stronger signal than one
+# passing mention in a 2-hour transcript.
+_SOURCE_WEIGHT = {"title": 3.0, "summary": 1.5, "transcript": 1.0}
+
+_LIBRARY_SORTS = {
+    "relevance": "m.rank ASC, s.created_at DESC",
+    "newest": "s.created_at DESC",
+    "oldest": "s.created_at ASC",
+    "published": "COALESCE(v.published_at, s.created_at) DESC",
+    "longest": "v.duration IS NULL, v.duration DESC",
+    "shortest": "v.duration IS NULL, v.duration ASC",
+    "title": "v.title IS NULL, v.title COLLATE NOCASE ASC",
+}
+
+
+def _source_hits_sql(sources: tuple[str, ...]) -> str:
+    """UNION of (video_id, source, rank) for every scoped source matching `:q`.
+    Callers must wrap it in a MATERIALIZED CTE: if SQLite flattens a
+    single-branch hit set into the outer query, bm25() raises "unable to use
+    function bm25 in the requested context"."""
+    sel = []
+    if "title" in sources:
+        sel.append(
+            "SELECT (SELECT video_id FROM videos v2 WHERE v2.rowid = videos_fts.rowid) AS video_id, "
+            f"'title' AS source, bm25(videos_fts, 4.0, 1.0) * {_SOURCE_WEIGHT['title']} AS rank "
+            "FROM videos_fts WHERE videos_fts MATCH :q"
+        )
+    if "summary" in sources:
+        sel.append(
+            f"SELECT video_id, 'summary' AS source, bm25(summaries_fts) * {_SOURCE_WEIGHT['summary']} AS rank "
+            "FROM summaries_fts WHERE summaries_fts MATCH :q AND rowid IN (SELECT sid FROM latest)"
+        )
+    if "transcript" in sources:
+        sel.append(
+            f"SELECT video_id, 'transcript' AS source, bm25(transcripts_fts) * {_SOURCE_WEIGHT['transcript']} AS rank "
+            "FROM transcripts_fts WHERE transcripts_fts MATCH :q"
+        )
+    return " UNION ALL ".join(sel)
+
+
+def search_library(*, match: Optional[str] = None, exclude: Optional[str] = None,
+                   sources: tuple[str, ...] = LIBRARY_SOURCES,
+                   channels: Optional[list[str]] = None,
+                   date_field: str = "summarized", since: Optional[int] = None, until: Optional[int] = None,
+                   min_duration: Optional[int] = None, max_duration: Optional[int] = None,
+                   detail_level: Optional[int] = None, has_quiz: Optional[bool] = None,
+                   sort: str = "newest", limit: int = 30, offset: int = 0) -> dict:
+    """One row per summarized video (its latest summary), filtered, sorted and
+    paginated. `match`/`exclude` are pre-built FTS5 expressions (see
+    app.search_query) searched across `sources`. Returns {total, results}."""
+    sources = tuple(s for s in sources if s in LIBRARY_SOURCES) or LIBRARY_SOURCES
+    params: dict = {"limit": limit, "offset": offset}
+
+    ctes = ["latest AS (SELECT video_id, MAX(id) AS sid FROM summaries GROUP BY video_id)"]
+    joins = ""
+    where: list[str] = []
+
+    if match:
+        params["q"] = match
+        ctes.append(f"hits AS MATERIALIZED ({_source_hits_sql(sources)})")
+        ctes.append(
+            "matched AS (SELECT video_id, SUM(rank) AS rank, GROUP_CONCAT(DISTINCT source) AS sources "
+            "FROM hits GROUP BY video_id)"
+        )
+        joins = "JOIN matched m ON m.video_id = l.video_id"
+    if exclude:
+        # Same hit set, bound to the exclusion expression instead of :q. A video
+        # is dropped if *any* scoped source mentions an excluded term.
+        ctes.append(f"excluded AS MATERIALIZED ({_source_hits_sql(sources).replace(':q', ':x')})")
+        params["x"] = exclude
+        where.append("l.video_id NOT IN (SELECT video_id FROM excluded)")
+
+    if channels:
+        names = [c for c in channels if c]
+        if names:
+            ph = ", ".join(f":ch{i}" for i in range(len(names)))
+            where.append(f"v.channel_name IN ({ph})")
+            params.update({f"ch{i}": n for i, n in enumerate(names)})
+    date_col = "v.published_at" if date_field == "published" else "s.created_at"
+    if since is not None:
+        where.append(f"{date_col} >= :since")
+        params["since"] = since
+    if until is not None:
+        where.append(f"{date_col} < :until")
+        params["until"] = until
+    if min_duration is not None:
+        where.append("v.duration >= :mind")
+        params["mind"] = min_duration
+    if max_duration is not None:
+        where.append("v.duration < :maxd")
+        params["maxd"] = max_duration
+    if detail_level is not None:
+        where.append("s.detail_level = :detail")
+        params["detail"] = detail_level
+    if has_quiz is not None:
+        where.append(("" if has_quiz else "NOT ") + "EXISTS (SELECT 1 FROM quizzes qz WHERE qz.video_id = l.video_id)")
+
+    if sort == "relevance" and not match:
+        sort = "newest"
+    order = _LIBRARY_SORTS.get(sort, _LIBRARY_SORTS["newest"])
+
+    sql = f"""
+        WITH {", ".join(ctes)}
+        SELECT s.id, s.video_id, s.detail_level, s.model, s.created_at,
+               v.title, v.channel_name, v.channel_id, v.url, v.duration, v.published_at,
+               {"m.rank, m.sources," if match else "NULL AS rank, NULL AS sources,"}
+               EXISTS (SELECT 1 FROM quizzes qz WHERE qz.video_id = l.video_id) AS has_quiz,
+               COUNT(*) OVER () AS total
+        FROM latest l
+        JOIN summaries s ON s.id = l.sid
+        JOIN videos v ON v.video_id = l.video_id
+        {joins}
+        {("WHERE " + " AND ".join(where)) if where else ""}
+        ORDER BY {order}
+        LIMIT :limit OFFSET :offset
+    """
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        total = rows[0]["total"] if rows else (_count_only(conn, sql, params) if offset else 0)
+        for r in rows:
+            r.pop("total", None)
+            r["has_quiz"] = bool(r["has_quiz"])
+            r["sources"] = r["sources"].split(",") if r["sources"] else []
+            r["title_hl"] = None
+            r["snippet"] = None
+            r["snippet_source"] = None
+        if match and rows:
+            _attach_highlights(conn, rows, match)
+    return {"total": total, "results": rows}
+
+
+def _count_only(conn, sql: str, params: dict) -> int:
+    """Total when the requested page is past the end (so the window count is absent)."""
+    p = dict(params, limit=1, offset=0)
+    row = conn.execute(sql, p).fetchone()
+    return row["total"] if row else 0
+
+
+def _attach_highlights(conn, rows: list[dict], match: str) -> None:
+    """Fill title_hl + snippet for just the page being returned (snippet() is
+    the expensive part of FTS, so it's never run over the whole hit set)."""
+    by_vid = {r["video_id"]: r for r in rows}
+    vids = list(by_vid)
+    ph = ", ".join("?" for _ in vids)
+
+    for vid, hl in conn.execute(
+        f"SELECT v.video_id, highlight(videos_fts, 0, ?, ?) FROM videos_fts "
+        f"JOIN videos v ON v.rowid = videos_fts.rowid "
+        f"WHERE videos_fts MATCH ? AND v.video_id IN ({ph})",
+        (HL_OPEN, HL_CLOSE, match, *vids),
+    ):
+        if hl and HL_OPEN in hl:
+            by_vid[vid]["title_hl"] = hl
+
+    # Prefer a summary snippet (it's what the user is looking for); fall back
+    # to the transcript so "matched in transcript" results still show context.
+    sids = [r["id"] for r in rows]
+    for vid, snip in conn.execute(
+        f"SELECT video_id, snippet(summaries_fts, 1, ?, ?, ' … ', 24) FROM summaries_fts "
+        f"WHERE summaries_fts MATCH ? AND rowid IN ({', '.join('?' for _ in sids)})",
+        (HL_OPEN, HL_CLOSE, match, *sids),
+    ):
+        by_vid[vid]["snippet"], by_vid[vid]["snippet_source"] = snip, "summary"
+
+    need = [v for v in vids if by_vid[v]["snippet"] is None]
+    if need:
+        for vid, snip in conn.execute(
+            f"SELECT video_id, snippet(transcripts_fts, 1, ?, ?, ' … ', 24) FROM transcripts_fts "
+            f"WHERE transcripts_fts MATCH ? AND rowid IN "
+            f"(SELECT rowid FROM transcripts WHERE video_id IN ({', '.join('?' for _ in need)}))",
+            (HL_OPEN, HL_CLOSE, match, *need),
+        ):
+            by_vid[vid]["snippet"], by_vid[vid]["snippet_source"] = snip, "transcript"
+
+
+def library_facets() -> dict:
+    """Filter options with counts, over every summarized video."""
+    with db() as conn:
+        base = ("FROM (SELECT video_id, MAX(id) AS sid FROM summaries GROUP BY video_id) l "
+                "JOIN summaries s ON s.id = l.sid JOIN videos v ON v.video_id = l.video_id")
+        channels = [dict(r) for r in conn.execute(
+            f"SELECT v.channel_name AS name, COUNT(*) AS count, MAX(s.created_at) AS latest {base} "
+            "WHERE v.channel_name IS NOT NULL GROUP BY v.channel_name ORDER BY v.channel_name COLLATE NOCASE"
+        )]
+        detail = {r[0]: r[1] for r in conn.execute(
+            f"SELECT s.detail_level, COUNT(*) {base} GROUP BY s.detail_level"
+        )}
+        total = conn.execute(f"SELECT COUNT(*) {base}").fetchone()[0]
+    return {"total": total, "channels": channels, "detail_levels": detail}
+
+
 # ── Fetch jobs (the work queue) ───────────────────────────────
 def enqueue_job(*, video_id: str, scheduled_at: int, job_type: str = "transcript",
                 priority: int = 0, detail_level: int = 2, send_email: bool = True) -> int:

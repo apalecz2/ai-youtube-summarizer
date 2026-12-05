@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { NavLink, Route, Routes } from "react-router-dom";
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api";
 import Login from "./components/Login";
 import StatusBar from "./components/StatusBar";
 import SummariesPage from "./pages/SummariesPage";
 import VideoPage from "./pages/VideoPage";
-import SearchPage from "./pages/SearchPage";
+import LibraryPage from "./pages/LibraryPage";
 import ChannelsPage from "./pages/ChannelsPage";
 import SystemPage from "./pages/SystemPage";
 
@@ -25,7 +25,7 @@ export default function App() {
         <span className="brand">▶ Summarizer</span>
         <nav>
           <NavLink to="/" end>Summaries</NavLink>
-          <NavLink to="/search">Search</NavLink>
+          <NavLink to="/library">Library</NavLink>
           <NavLink to="/channels">Channels</NavLink>
           <NavLink to="/system">System</NavLink>
         </nav>
@@ -38,10 +38,17 @@ export default function App() {
       <Routes>
         <Route path="/" element={<SummariesPage />} />
         <Route path="/videos/:id" element={<VideoPage />} />
-        <Route path="/search" element={<SearchPage />} />
+        <Route path="/library" element={<LibraryPage />} />
+        <Route path="/search" element={<LegacySearchRedirect />} />
         <Route path="/channels" element={<ChannelsPage />} />
         <Route path="/system" element={<SystemPage />} />
       </Routes>
     </div>
   );
+}
+
+/** Old /search?q=… links land in the Library with the same query. */
+function LegacySearchRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/library${search}`} replace />;
 }
