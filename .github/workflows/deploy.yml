@@ -55,5 +55,6 @@ jobs:
             set -e
             cd ~/docker/ai-youtube-summarizer/youtube-summarizer-v2
             git pull
-            docker compose up -d --build
+            # Timestamp busts only the yt-dlp layer so every deploy gets the latest release.
+            YTDLP_REFRESH=$(date +%s) docker compose up -d --build
           EOF

@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Set to a new value (the deploy uses a timestamp) to pull the latest yt-dlp.
+        YTDLP_REFRESH: ${YTDLP_REFRESH:-0}
     container_name: youtube-summarizer-v2
     restart: unless-stopped
     ports:

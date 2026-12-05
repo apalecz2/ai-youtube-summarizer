@@ -19,6 +19,13 @@ RUN apt-get update \
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+# yt-dlp gets its own layer, always upgraded to the latest release. Docker
+# would otherwise reuse a cached (possibly months-old) install; changing
+# YTDLP_REFRESH (the deploy passes a timestamp) forces just this layer to rerun.
+ARG YTDLP_REFRESH=0
+RUN echo "yt-dlp refresh: ${YTDLP_REFRESH}" \
+    && pip install --no-cache-dir --upgrade yt-dlp
+
 COPY backend/app ./app
 # FRONTEND_DIST defaults to ./frontend_dist (see config.py), served by FastAPI.
 COPY --from=frontend /frontend/dist ./frontend_dist

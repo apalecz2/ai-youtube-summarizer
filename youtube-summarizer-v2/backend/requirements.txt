@@ -1,12 +1,19 @@
-fastapi
-uvicorn[standard]
-python-dotenv
-feedparser
-google-genai
-requests
-python-multipart
-markdown
-yt-dlp
-apscheduler
-itsdangerous
+# Versions are capped below the next major release so a rebuild picks up bug
+# and security fixes but never an API-breaking upgrade. Raise a cap
+# deliberately (and test) when you want the new major version.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+python-dotenv>=1.0,<2
+feedparser>=6.0,<7
+google-genai>=1.0,<4
+requests>=2.32,<3
+python-multipart>=0.0.18,<0.1
+markdown>=3.5,<4
+apscheduler>=3.10,<4   # 4.x is a breaking rewrite (no AsyncIOScheduler)
+itsdangerous>=2.1,<3
 tzdata
+
+# yt-dlp is NOT listed here on purpose: YouTube breaks it often and fixes ship
+# as new releases every few weeks, so the Dockerfile installs the latest
+# release in its own layer that is rebuilt on every deploy.
+# For local dev:  pip install -U yt-dlp
