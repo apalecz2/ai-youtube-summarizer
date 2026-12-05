@@ -1,81 +1,108 @@
 # AI YouTube Summarizer
 
-> An intelligent, production-ready service that automatically monitors YouTube channels for new uploads, extracts video transcripts, and delivers AI-powered summaries via email using Google's Gemini AI.
+> A self-hosted app that watches the YouTube channels I follow, summarizes new uploads with Gemini, emails me the summary, and keeps everything in a searchable web app.
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.128.0-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python)](https://www.python.org/)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker)](https://www.docker.com/)
-[![Google Gemini](https://img.shields.io/badge/Gemini-2.5--Flash-4285F4?logo=google)](https://ai.google.dev/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![React](https://img.shields.io/badge/React-TypeScript-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+[![Google Gemini](https://img.shields.io/badge/Gemini-4285F4?logo=google&logoColor=white)](https://ai.google.dev/)
+
+---
+
+## Why I built this
+
+I follow a lot of channels and don't have time to watch everything, so I wanted a short (or detailed, depending on the video) summary in my inbox whenever something new comes out. The first version did that, but it fetched every video back to back whenever a cron job told it to, and it ran into YouTube's rate limits pretty quickly.
+
+So I rewrote it. **v2** (in [`youtube-summarizer-v2/`](youtube-summarizer-v2)) is the version I run now. The big change is that the app controls all of its own timing, so requests are spread out instead of arriving in bursts, and it backs off on its own when YouTube pushes back. It also stores every transcript and summary so I can go back and search them later instead of digging through old emails.
 
 ---
 
 ## Features
 
-### **AI-Powered Summarization**
-- Leverages Google Gemini 2.5 Flash for intelligent, context-aware summaries
-- Handles long-form content with chunking (30K char chunks)
-- Multi-stage summarization: chunk-level processing → final consolidation
+### **Channel Monitoring**
+- Add channels from the web app
+- Checks each channel's public RSS feed every 30 minutes to find new uploads (lightweight, no video data needed)
+- Per-channel title filters (only include or exclude videos whose title contains certain words)
+- Only processes uploads that come out *after* a channel is added, so adding a channel doesn't trigger a huge backfill
+- Skips Shorts (< 60s), live streams and anything over 5 hours, and retries upcoming premieres once they've aired
 
-### **Smart Channel Monitoring**
-- Automatic RSS feed polling for the selected YouTube channels
-- Duplicate detection to prevent reprocessing videos
-- Intelligent filtering:
-  - Skips YouTube Shorts (< 60 seconds)
-  - Skips live streams and handles upcoming premieres gracefully
+### **Paced Fetching**
+- New videos aren't fetched right away. Each one is scheduled at a random time within the next ~30 minutes, so a channel dropping several videos at once doesn't turn into a burst of requests
+- A single worker handles all YouTube requests one at a time, with a short gap between them
+- Uses `yt-dlp` to grab metadata and captions, signed in with a separate Google account I use just for this
 
-### **Email Delivery System**
-- OAuth2-authenticated Gmail integration
-- Simple HTML with markdown rendering to properly display the summary
-- Automatic email delivery upon video processing
+### **Rate Limits & Fallback**
+- If YouTube starts rejecting requests (rate limits, sign-in prompts, etc.), the app pauses `yt-dlp` for a day instead of retrying over and over
+- While it's paused, videos still get summarized: Gemini reads the video directly from its URL instead of from a downloaded transcript
+- Repeat failures make the pause longer (1 day → 2 → 4 → 7) and it resets after the first successful fetch. The state is stored in the database, so it survives restarts
+- I can also start a manual cooldown (up to 30 days) from the web app
 
-### **Production-Ready API**
-- RESTful API with API key authentication
-- Background task processing for long-running operations
-- CORS middleware for web client integration
-- Health check endpoints for monitoring
+### **AI Summaries**
+- Three detail levels: **Overview**, **Thorough** (the default) and **Expert**
+- Long transcripts (and long videos in the direct-from-URL mode) are split into chunks, summarized separately, then combined
+- Goes through a chain of Gemini models, tracking each one's daily request limit, and moves to the next model before hitting a limit
+- Summaries support Markdown tables and LaTeX math
 
-### **Containerized Deployment**
-- Dockerized application with optimized Python slim image
-- Docker Compose configuration for easy deployment
-- Persistent data storage with volume mounting
+### **Email Alerts**
+- Each summary is emailed to me through Gmail (OAuth2), rendered from Markdown to HTML
+- Every email has an "Open in app" link to the full summary, transcript and quiz
+- I also get an email when something fails, so problems don't go unnoticed
 
-### **Web Client Interface**
-- Just a quick and simple HTML UI to send requests to the API
+### **Web App**
+- **Library:** search across titles, channels, summaries and transcripts at once, with matching words highlighted. It supports `"exact phrases"`, `-excluded` words, `python OR rust` and `prefix*`, plus filters for channel, date, length, detail level and quiz, and several sort options
+- **Video page:** the summary, the full transcript (with search matches highlighted and jump-to-match) and a link to the video
+- **Quizzes:** generate a multiple-choice quiz on any video to test what I actually remember
+- **Summarize now:** paste any YouTube URL and it jumps to the front of the queue
+- **Status bar:** what's queued, what's coming up next and whether fetching is paused, with options to remove queued videos or start a cooldown
+- **System page:** health checks, Gemini usage for the day, the job queue, an event log, a per-video trace of everything that happened to it, and a one-click fix for stuck jobs
+- Failed videos show up under "Needs attention", where I can retry or dismiss them
+
+### **Browser Extension (deprecated)**
+- [`extension/`](extension) is the Chrome extension I made for v1 (channel/filter management and right-click summarize)
+- It hasn't been updated for v2 and doesn't work with it anymore. Everything it did is in the web app now, so I'm leaving it in the repo for reference only
 
 ---
 
 ## Deployment / Usage
 
-### **Poll Mechanism**
-- The poll endpoint needs to be sent a request periodically to tell the service to check for new uploads, create a summary for them (if any), and send the corresponding email(s).
-- I have another service running to schedule these every half hour, but any cron job, systemd timer, or similar service would work.
-- [Check out the service I use here](https://github.com/apalecz2/home-server-scheduler)
+>I have this deployed on a mini PC at home running Debian, using Docker. A Cloudflare tunnel exposes it securely to the internet without any port forwarding on my local network. Since this is just for me (low traffic), this setup works nicely.
 
-
-
->I have this deployed on my home server (running linux) using docker, and set up Cloudflare tunnels to expose the REST API securely to the internet without any port forwarding on my local network. Since this deployment is just for myself to use (low traffic), this set up works nicely. 
+- **No external scheduler needed anymore.** v1 relied on [a separate service](https://github.com/apalecz2/home-server-scheduler) hitting `/poll` every half hour. v2 runs its own scheduler inside the app.
+- **Deploys are automatic.** Pushing to `main` runs a GitHub Actions workflow ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) that SSHes into the mini PC through Cloudflare Access, pulls the latest code and rebuilds the container.
+- **yt-dlp stays current.** It's installed in its own Docker layer that gets refreshed on every deploy, since YouTube breaks it pretty often and fixes come out every few weeks.
 
 ---
 
-## Architecture
+## How It Works
 
 ```
-┌─────────────────┐
-│   Web Client    │ (Static HTML/JS Interface)
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│   FastAPI App   │ (REST API + Background Tasks)
-└────────┬────────┘
-         │
-    ┌────┴────┬──────────┬──────────┐
-    ▼         ▼          ▼          ▼
-┌────────┐ ┌──────┐ ┌─────────┐ ┌──────┐
-│ SQLite │ │YouTube│ │ Gemini │ │ Gmail│
-│   DB   │ │  API  │ │   AI   │ │ OAuth│
-└────────┘ └──────┘ └─────────┘ └──────┘
+                    ┌───────────────────────────┐
+  every 30 min ───► │  Discovery (RSS feeds)    │  lightweight check for uploads
+                    └────────────┬──────────────┘
+                                 │ new video → job scheduled at a random time
+                                 ▼
+                    ┌───────────────────────────┐
+                    │  Job queue (SQLite)       │ ◄── "Summarize now" (jumps the queue)
+                    └────────────┬──────────────┘
+                                 │ one at a time, random gaps
+                                 ▼
+                    ┌───────────────────────────┐
+                    │  Worker                   │
+                    │   ├─ gate: paused?  ──────┼──► yes: Gemini reads the video URL
+                    │   ├─ yt-dlp metadata      │
+                    │   ├─ transcript download  │
+                    │   └─ Gemini summary       │
+                    └────────────┬──────────────┘
+                                 │
+                 ┌───────────────┼────────────────┐
+                 ▼               ▼                ▼
+          SQLite (+ FTS5)    Gmail email     React web app
+          transcripts,       with summary    (Library, quizzes,
+          summaries          + app link      System page)
 ```
+
+Everything that touches YouTube goes through the single worker and the "gate" that tracks failures. That's what keeps the pacing and backoff consistent. [`ARCHITECTURE.md`](youtube-summarizer-v2/ARCHITECTURE.md) goes into more detail.
 
 ---
 
@@ -83,14 +110,14 @@
 
 | Category | Technology |
 |----------|-----------|
-| **Backend Framework** | FastAPI |
-| **Language** | Python 3.11+ |
-| **AI/ML** | Google Gemini 2.5 Flash |
-| **Database** | SQLite |
+| **Backend** | FastAPI, Uvicorn, APScheduler |
+| **Language** | Python 3.11, TypeScript |
+| **Frontend** | React, React Router, Vite |
+| **AI** | Google Gemini (model fallback chain) |
+| **Database** | SQLite (WAL mode) with FTS5 full-text search |
+| **YouTube** | `yt-dlp` (metadata + subtitles), RSS feeds (discovery) |
 | **Email** | Gmail OAuth2 (SMTP) |
-| **YouTube APIs** | `youtube-transcript-api`, `yt-dlp` |
-| **Containerization** | Docker, Docker Compose |
-| **Web Server** | Uvicorn (ASGI) |
+| **Deployment** | Docker, Docker Compose, GitHub Actions, Cloudflare Tunnel |
 
 ---
 
@@ -98,207 +125,130 @@
 
 ### Prerequisites
 
-- Python 3.11+
-- Docker & Docker Compose (optional, for containerized deployment)
-- Google Gemini API key
-- Gmail OAuth2 credentials (Client ID, Secret, Refresh Token)
+- Docker & Docker Compose (or Python 3.11+ and Node 20.19+ to run it without Docker)
+- A Google Gemini API key
+- Gmail OAuth2 credentials (Client ID, Secret, Refresh Token). See [`docs/OAuth.md`](docs/OAuth.md)
+- A separate Google account to export YouTube cookies from (I wouldn't use your main one)
 
-### Local Development Setup
+### Docker (what I use)
 
-1. **Clone and navigate to the service directory:**
+1. **Create the env file:**
    ```bash
-   cd youtube-summary-service
+   cd youtube-summarizer-v2/backend
+   cp .env.example .env
    ```
+   Then fill it in (see below).
 
-2. **Create virtual environment:**
+2. **Add the cookies:** log into YouTube with that account, export the cookies in Netscape format (e.g. with the "Get cookies.txt" extension) and save them as `backend/data/cookies.txt`.
+
+3. **Build and run:**
    ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
+   cd youtube-summarizer-v2
+   docker compose up -d --build
    ```
+   The web app and API are both served at `http://localhost:8000`.
 
-3. **Install dependencies:**
+4. **View logs:**
    ```bash
-   pip install -r requirements.txt
+   docker logs -f youtube-summarizer-v2
    ```
 
-4. **Configure environment variables:**
-   Create a `.env` file in `youtube-summary-service/` with:
-   ```env
-   API_AUTH_TOKEN=your-secure-api-key-here
-   GEMINI_API_KEY=your-gemini-api-key
-   EMAIL_USERNAME=your-email@gmail.com
-   EMAIL_SENDTO=recipient@example.com
-   GMAIL_CLIENT_ID=your-client-id
-   GMAIL_CLIENT_SECRET=your-client-secret
-   GMAIL_REFRESH_TOKEN=your-refresh-token
-   ```
+### Required `.env` values
 
-5. **Run the application:**
-   ```bash
-   python -m uvicorn app.main:app --reload
-   ```
+| Variable | What it's for |
+|----------|---------------|
+| `APP_PASSWORD_SHA256` | SHA-256 hash of the web app password |
+| `SESSION_SECRET` | Any long random string (signs the login cookie) |
+| `API_AUTH_TOKEN` | Random string scripts send as `X-API-Key` |
+| `GEMINI_API_KEY` | Google Gemini API key |
+| `EMAIL_USERNAME`, `EMAIL_SENDTO` | Gmail account to send from, and where to send summaries |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Gmail OAuth2 credentials |
+| `YTDLP_COOKIES_FILE` | Path to the exported cookies (default `data/cookies.txt`) |
+| `APP_BASE_URL` | *(optional)* Public URL of the app, used for the "Open in app" link in emails |
 
-6. **Verify it's running:**
-   ```bash
-   curl http://127.0.0.1:8000/health
-   ```
+To generate the password hash:
+```bash
+python -c "import hashlib;print(hashlib.sha256(b'YOUR_PASSWORD').hexdigest())"
+```
 
-### Docker Deployment
+Everything else (poll interval, fetch spread, delay between requests, pause schedule, Gemini model chain, proxy settings, etc.) has sensible defaults. It's documented in [`.env.example`](youtube-summarizer-v2/backend/.env.example), with [`config.py`](youtube-summarizer-v2/backend/app/config.py) as the full list.
 
-1. **Build and run with Docker Compose:**
-   ```bash
-   cd youtube-summary-service
-   docker compose up -d
-   ```
+### Local Development
 
-2. **View logs:**
-   ```bash
-   docker logs -f youtube-summary
-   ```
+Backend:
+```bash
+cd youtube-summarizer-v2/backend
+python -m venv venv
+source venv/bin/activate          # On Windows: venv\Scripts\activate
+pip install -r requirements.txt
+pip install -U yt-dlp             # not in requirements on purpose, always want the latest
+uvicorn app.main:app --reload     # http://localhost:8000
+```
+
+Frontend (in a second terminal):
+```bash
+cd youtube-summarizer-v2/frontend
+npm install
+npm run dev                       # http://localhost:5173
+```
+
+Vite proxies `/api` to the backend, so logging in works the same as in production.
 
 ---
 
-## API Documentation
+## API
 
-### Base URL
-```
-http://localhost:8000
-```
+Everything is under `/api` and requires either the web login (session cookie) or an `X-API-Key` header. `GET /health` is open.
 
-### Authentication
-All endpoints (except `/health`) require an `X-API-Key` header:
-```
-X-API-Key: your-api-token
-```
+| Area | Endpoints |
+|------|-----------|
+| **Channels & filters** | `GET/POST /api/channels`, `DELETE /api/channels/{id}`, `GET/POST /api/channels/{id}/filters`, `DELETE /api/channels/filters/{filter_id}` |
+| **Summarize & poll** | `POST /api/summarize` (form: `url`, optional `detail` 1–3), `POST /api/poll` (check channels now) |
+| **Browse & search** | `GET /api/library` (search + filters + sorting), `GET /api/library/facets`, `GET /api/videos`, `GET /api/videos/{id}`, `GET /api/summaries`, `GET /api/transcripts/{id}` |
+| **Quizzes** | `GET/POST /api/videos/{id}/quiz` |
+| **Status & control** | `GET /api/status`, `POST/DELETE /api/cooldown`, `DELETE /api/queue/{video_id}`, retry/dismiss failed videos |
+| **Diagnostics** | `GET /api/diagnostics`, `GET /api/events`, `GET /api/jobs`, `GET /api/videos/{id}/trace`, `POST /api/diagnostics/fix-stuck` |
+| **Auth** | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` |
 
-### Endpoints
-
-#### `GET /health`
-Health check endpoint (no authentication required).
-
-**Response:**
-```json
-{
-  "status": "ok",
-  "service": "youtube-summary-service"
-}
-```
-
-#### `POST /channels`
-Add a YouTube channel to monitor.
-
-**Request:**
+Example: summarize a video:
 ```bash
-curl -X POST http://localhost:8000/channels \
+curl -X POST http://localhost:8000/api/summarize \
   -H "X-API-Key: your-token" \
-  -F "channel_id=UC_x5XG1O"
-```
-
-#### `GET /channels`
-List all monitored channels.
-
-**Response:**
-```json
-{
-  "channels": ["UC_x5XG1O", "..."]
-}
-```
-
-#### `DELETE /channels/{channel_id}`
-Remove a channel from monitoring (also removes its filter rules).
-
-#### `GET /channels/{channel_id}/filters`
-List a channel's filter rules.
-
-**Response:**
-```json
-{
-  "channel_id": "UC_x5XG1O",
-  "filters": [
-    { "id": 1, "channel_id": "UC_x5XG1O", "field": "title", "match_type": "contains", "value": "AI", "action": "include" }
-  ]
-}
-```
-
-#### `POST /channels/{channel_id}/filters`
-Add a filter rule to a channel. With one or more `include` rules, only videos
-whose title matches at least one are summarized; any `exclude` match is dropped.
-A channel with no rules summarizes every video.
-
-**Request:**
-```bash
-# Only summarize this channel's videos whose title contains "AI"
-curl -X POST http://localhost:8000/channels/UC_x5XG1O/filters \
-  -H "X-API-Key: your-token" \
-  -F "value=AI" \
-  -F "action=include"
-```
-
-Form fields: `value` (required), `field` (default `title`), `match_type`
-(default `contains`, case-insensitive substring), `action` (`include` or
-`exclude`, default `include`).
-
-#### `DELETE /channels/filters/{filter_id}`
-Remove a single filter rule by its id.
-
-#### `POST /summarize`
-Manually trigger summarization for a specific video URL.
-
-**Request:**
-```bash
-curl -X POST http://localhost:8000/summarize \
-  -H "X-API-Key: your-token" \
-  -F "url=https://www.youtube.com/watch?v=VIDEO_ID"
-```
-
-**Response:**
-```json
-{
-  "status": "processing",
-  "message": "Summarization started in the background",
-  "video_id": "VIDEO_ID"
-}
-```
-
-#### `POST /poll`
-Check all monitored channels for new videos and process them.
-
-**Request:**
-```bash
-curl -X POST http://localhost:8000/poll \
-  -H "X-API-Key: your-token"
+  -F "url=https://www.youtube.com/watch?v=VIDEO_ID" \
+  -F "detail=2"
 ```
 
 ---
 
-## Security Features
+## Repo Layout
 
-- **API Key Authentication**: All endpoints protected with `X-API-Key` header validation
-- **OAuth2 Email**: Gmail integration uses secure OAuth2 token refresh
-- **Environment Variables**: Sensitive credentials stored in `.env` (gitignored)
-- **CORS Configuration**: Controlled cross-origin resource sharing
+```
+├── youtube-summarizer-v2/     ← the current version (this is what I run)
+│   ├── backend/               FastAPI app: API, scheduler, worker, SQLite
+│   ├── frontend/              React + TypeScript web app
+│   ├── ARCHITECTURE.md        design notes
+│   ├── Dockerfile             builds the frontend, then the Python image that serves both
+│   └── docker-compose.yml
+├── youtube-summary-service/   v1, kept for reference
+├── extension/                 v1 Chrome extension (deprecated, doesn't work with v2)
+├── client/                    old static HTML test client from v1
+├── docs/                      Gmail OAuth setup notes
+└── Version2.md                the original feature list I wrote for v2
+```
 
 ---
 
-## Key Technical Highlights
+## What's Next
 
-### **Intelligent Transcript Processing**
-- Handles multiple YouTube URL formats (`youtube.com/watch`, `youtu.be`, `/embed`)
-- Prefers manual transcripts over auto-generated for accuracy
-- Graceful fallback for unavailable transcripts
+Two features from my original v2 list aren't built yet, but the app is set up for them:
+- **Channel deep dive:** an agent that goes through a channel's back catalog and writes up a condensed overview
+- **Topic research:** ask a question and have it find, summarize and combine relevant videos
 
-### **Smart Content Filtering**
-- Metadata-based filtering before expensive transcript extraction
-- Prevents processing of live streams, upcoming premieres, shorts, and overly long videos
-- Reduces API costs and processing time
+Both would run as new job types through the same queue and gate, so they'd get the pacing and backoff for free.
 
-### **Scalable Summarization**
-- Chunking strategy for transcripts exceeding 30K characters
-- Parallel chunk processing with error handling
-- Final consolidation pass for coherent summaries
+---
 
-### **Background Task Architecture**
-- Non-blocking API responses using FastAPI `BackgroundTasks`
-- Rate limiting considerations for external APIs
-- Robust error handling and logging
+## Notes
 
+- This is meant for **personal, low-volume use**: a handful of channels for one person, not something to scale up.
+- I use a **separate Google account** for the cookies so my main account is never involved in automated requests.
