@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import config, events, scheduler
-from app.api import actions, auth, channels, content, diagnostics
+from app.api import actions, auth, channels, content, diagnostics, settings
 from app.db import repos
 from app.db.database import init_db
 
@@ -59,7 +59,8 @@ def health():
 
 
 # ── API routers (all under /api) ──────────────────────────────
-for r in (auth.router, channels.router, content.router, actions.router, diagnostics.router):
+for r in (auth.router, channels.router, content.router, actions.router, diagnostics.router,
+          settings.router):
     app.include_router(r, prefix="/api")
 
 

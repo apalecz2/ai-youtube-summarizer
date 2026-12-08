@@ -45,6 +45,31 @@ SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 days
 # ── Gemini ────────────────────────────────────────────────────
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
+# ── Claude (via the claude-runner service) ────────────────────
+# Optional second LLM provider. claude-runner runs `claude -p` on a Pro/Max
+# subscription; this app calls its POST /v1/run. Which provider is actually used
+# is a LIVE setting (Settings page, stored in the DB), not an env var — these only
+# say how to reach the runner and which models to offer.
+CLAUDE_RUNNER_URL = os.getenv("CLAUDE_RUNNER_URL", "").rstrip("/")
+CLAUDE_RUNNER_KEY = os.getenv("CLAUDE_RUNNER_KEY", "")
+# The runner profile used for every call (must be allowed for this app's key).
+CLAUDE_RUNNER_PROFILE = os.getenv("CLAUDE_RUNNER_PROFILE", "summarize")
+# One run can take a while on a long transcript; the runner itself answers 504 on
+# its own timeout, this is just so a dead connection can't hang the worker.
+CLAUDE_RUNNER_TIMEOUT_SECONDS = _int("CLAUDE_RUNNER_TIMEOUT_SECONDS", 600)
+# Models offered in the UI, in order (the first is the default). Anything the
+# `claude --model` flag accepts works here: full IDs or aliases like "sonnet".
+CLAUDE_MODELS = [m.strip() for m in os.getenv(
+    "CLAUDE_MODELS", "claude-sonnet-5-5,claude-opus-5-5,claude-haiku-5-5,claude-fable-5-2",
+).split(",") if m.strip()]
+# Gemini or Claude for new work, when nothing is saved in Settings yet.
+DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "gemini")
+
+
+def claude_configured() -> bool:
+    return bool(CLAUDE_RUNNER_URL and CLAUDE_RUNNER_KEY)
+
+
 # ── Email ─────────────────────────────────────────────────────
 EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = _int("EMAIL_PORT", 587)

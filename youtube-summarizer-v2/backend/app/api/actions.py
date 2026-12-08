@@ -9,6 +9,7 @@ from app import events, scheduler
 from app.config import POLL_INTERVAL_MINUTES
 from app.db import repos
 from app.discovery import run_discovery
+from app.llm import choice
 from app.security import require_auth
 from app.worker import worker
 from app.youtube import fetcher, gate
@@ -20,20 +21,29 @@ _MANUAL_PRIORITY = 10
 
 
 @router.post("/summarize")
-def summarize_now(url: str = Form(...), detail: int = Form(2)):
+def summarize_now(url: str = Form(...), detail: int = Form(2), llm: str = Form("")):
+    """`llm` optionally pins this request to a provider/model ("gemini",
+    "claude:<model>"); empty = the current Settings choice when it runs. Optional
+    so the browser extension keeps working unchanged."""
     video_id = fetcher.extract_video_id(url)
     if not video_id:
         raise HTTPException(status_code=400, detail="Invalid YouTube URL")
     if detail not in (1, 2, 3):
         raise HTTPException(status_code=400, detail="detail must be 1, 2, or 3")
+    try:
+        picked = choice.parse(llm)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     repos.upsert_video(video_id=video_id, url=url, status="queued")
-    events.log("info", "api", f"manual summarize requested (detail {detail})", video_id=video_id)
+    events.log("info", "api", f"manual summarize requested (detail {detail}"
+               + (f", {picked.label}" if picked else "") + ")", video_id=video_id)
     if not repos.has_pending_job(video_id):
         repos.enqueue_job(video_id=video_id, scheduled_at=int(time.time()),
-                          priority=_MANUAL_PRIORITY, detail_level=detail, send_email=True)
+                          priority=_MANUAL_PRIORITY, detail_level=detail, send_email=True,
+                          llm=picked.spec if picked else None)
     return {"status": "queued", "video_id": video_id, "detail": detail,
-            "backoff": gate.status()}
+            "llm": picked.spec if picked else None, "backoff": gate.status()}
 
 
 def _requeue(video_id: str, *, priority: int) -> bool:

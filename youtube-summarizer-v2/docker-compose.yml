@@ -20,9 +20,18 @@ services:
     volumes:
       # Persist the SQLite DB and the throwaway-account cookies.txt across restarts.
       - ./backend/data:/app/data
+    # To use Claude, join the shared network claude-runner is on and set
+    # CLAUDE_RUNNER_URL=http://claude-runner:8000 + CLAUDE_RUNNER_KEY in backend/.env.
+    # (Uncomment this and the top-level `networks:` block below; the network must
+    # exist first: `docker network create services`.)
+    # networks: [default, services]
 
   # Optional: expose securely with a Cloudflare tunnel (same pattern as v1).
   # tunnel:
   #   image: cloudflare/cloudflared:latest
   #   restart: unless-stopped
   #   command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+
+# networks:
+#   services:
+#     external: true

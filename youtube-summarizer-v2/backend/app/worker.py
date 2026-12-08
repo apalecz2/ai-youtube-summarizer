@@ -264,13 +264,13 @@ class Worker:
         if isinstance(e, JobTimeout):
             detail = f"JobTimeout: {e} (the stuck call was abandoned)"
         if isinstance(e, LLMRateLimited):
-            # Gemini quota, not this video's fault: retry later without using up an
+            # LLM quota (Gemini or Claude plan limit), not this video's fault: retry later without using up an
             # attempt. For a spent daily quota that's after the midnight-Pacific reset.
             delay = max(_TRANSIENT_RETRY_SECONDS, e.retry_after or 0)
-            note = f"Gemini rate limited — {str(e)[:300]}"
+            note = f"LLM rate limited — {str(e)[:300]}"
             repos.hold_job(job["id"], note)
             repos.reschedule_job(job["id"], int(time.time()) + delay, note)
-            repos.set_video_status(video_id, "queued", "waiting on Gemini rate limit")
+            repos.set_video_status(video_id, "queued", "waiting on LLM rate limit")
             events.log("warn", "worker", f"{str(e)[:200]}; retrying in {delay // 60}m",
                        video_id=video_id, job_id=job["id"])
             return

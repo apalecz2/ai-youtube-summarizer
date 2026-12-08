@@ -56,12 +56,15 @@ def _validate(questions: list) -> list[dict]:
     return cleaned
 
 
-def generate_quiz(*, summary: str, transcript: Optional[str] = None, num_questions: int = 5) -> tuple[list[dict], str]:
-    """Return (questions, model_used). Raises if no valid questions are produced."""
+def generate_quiz(*, summary: str, transcript: Optional[str] = None, num_questions: int = 5,
+                  llm: Optional[str] = None) -> tuple[list[dict], str]:
+    """Return (questions, model_used). `llm` is a choice spec; None uses the live
+    setting. Raises if no valid questions are produced."""
     # Prefer the summary (dense, on-topic); fall back to a transcript slice if no summary.
     content = summary.strip() if summary and summary.strip() else (transcript or "")[:MAX_CONTENT_CHARS]
     content = content[:MAX_CONTENT_CHARS]
-    text, model = generate(_PROMPT.format(n=num_questions, content=content))
+    # Instructions as the prompt, the content as input (Gemini gets them concatenated).
+    text, model = generate(_PROMPT.format(n=num_questions, content=""), input=content, llm=llm)
     data = _extract_json(text)
     questions = _validate(data.get("questions", []))
     if not questions:

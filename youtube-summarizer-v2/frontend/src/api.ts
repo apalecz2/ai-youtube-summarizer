@@ -3,7 +3,7 @@
  * prod is served by FastAPI), with credentials so the session cookie is sent.
  */
 import type {
-  AppEvent, Diagnostics, JobRow, VideoTrace,
+  AppEvent, ClaudeHealth, Diagnostics, JobRow, LLMSettings, SettingsResponse, VideoTrace,
   Channel, ChannelFilter, LibraryFacets, LibraryResponse, Quiz, SummaryListItem,
   SystemStatus, Transcript, Video, VideoDetail,
 } from "./types";
@@ -72,7 +72,10 @@ export const api = {
   removeFilter: (filterId: number) => req(`/channels/filters/${filterId}`, { method: "DELETE" }),
 
   // ── Actions ──
-  summarize: (url: string, detail = 2) => req("/summarize", form({ url, detail: String(detail) })),
+  /** `llm`: "" = current setting, else "gemini" / "claude:<model>". */
+  summarize: (url: string, detail = 2, llm = "") =>
+    req<{ status: string; video_id: string; llm: string | null }>(
+      "/summarize", form(llm ? { url, detail: String(detail), llm } : { url, detail: String(detail) })),
   poll: () => req<{ status: string; new: number }>("/poll", { method: "POST" }),
   status: () => req<SystemStatus>("/status"),
   diagnostics: () => req<Diagnostics>("/diagnostics"),
@@ -88,6 +91,16 @@ export const api = {
   startCooldown: (minutes: number) =>
     req<{ status: string; blocked_until: number }>("/cooldown", form({ minutes: String(minutes) })),
   cancelCooldown: () => req<{ status: string }>("/cooldown", { method: "DELETE" }),
+
+  // ── Settings ──
+  getSettings: () => req<SettingsResponse>("/settings"),
+  saveSettings: (s: Partial<LLMSettings>) =>
+    req<SettingsResponse>("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(s),
+    }),
+  claudeHealth: () => req<ClaudeHealth>("/settings/claude-health"),
 
   // ── Reconcile failures ──
   retryVideo: (id: string) => req<{ status: string; enqueued: boolean }>(`/videos/${id}/retry`, { method: "POST" }),

@@ -15,6 +15,7 @@ import yt_dlp
 from app import config, events
 from app.db import repos
 from app.email.emailer import send_summary_email, send_error_email
+from app.llm import choice
 from app.llm import video as video_llm
 from app.llm.provider import LLMRateLimited
 from app.llm.summarizer import safe_summarize
@@ -163,8 +164,10 @@ def process_job(job: dict) -> str:
     events.set_stage("summarizing (LLM)")
 
     # ── 4. Summarize ──
+    # The job's own LLM choice (picked beside the URL on a manual request), else Settings.
     result, summarize_error = safe_summarize(transcript["text"], detail=detail_level,
-                                             channel_name=meta["channel"], video_title=meta["title"])
+                                             channel_name=meta["channel"], video_title=meta["title"],
+                                             llm=job.get("llm"))
     if not result:
         reason = f"summarization failed — {summarize_error or 'unknown error'}"
         events.log("error", "job", reason[:1000], video_id=video_id, job_id=job.get("id"))
@@ -274,7 +277,9 @@ def process_job_fallback(job: dict) -> str:
     title = video.get("title") or video_id
     channel = video.get("channel_name")
     repos.set_video_status(video_id, "fetching")
-    events.log("info", "job", "using direct Gemini video summary (main fetch path unavailable)",
+    events.log("info", "job", "using direct Gemini video summary (main fetch path unavailable)"
+               + (" — Claude was selected but can't read a video, so Gemini is used"
+                  if choice.resolve(job.get("llm")).provider == "claude" else ""),
                video_id=video_id, job_id=job.get("id"))
 
     # ── Size the video (free token count; also gives us skip-rule inputs) ──

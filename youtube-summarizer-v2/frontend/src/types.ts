@@ -263,3 +263,29 @@ export interface VideoTrace {
   jobs: JobRow[];
   events: AppEvent[];
 }
+
+/** Live LLM settings (Settings page). An LLM "spec" is "gemini", "claude" or "claude:<model>". */
+export interface LLMSettings {
+  llm_provider: "gemini" | "claude";
+  claude_model: string;
+  claude_fallback_to_gemini: boolean;
+}
+
+export interface SettingsResponse {
+  settings: LLMSettings;
+  effective: { spec: string; label: string };
+  options: {
+    providers: { id: "gemini" | "claude"; label: string; available: boolean }[];
+    claude_models: string[];
+    gemini_models: string[];
+  };
+  claude_runner: { configured: boolean; url: string | null; profile: string };
+}
+
+export interface ClaudeHealth {
+  reachable: boolean;
+  status: string;
+  http_status?: number;
+  error?: string;
+  detail?: { auth?: { token_days_remaining?: number | null } } & Record<string, unknown>;
+}

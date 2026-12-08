@@ -1,8 +1,15 @@
 """Thin provider interface over the LLM.
 
-v2 uses Gemini, but every call site goes through `generate()` here so items 3/4
-(agentic deep-dives) can add Claude or a router later without touching the
-summarizer or quiz code. Keep this surface small and provider-neutral.
+Every call site goes through `generate()` here, which routes to Gemini (the
+model-fallback chain below) or Claude (via the claude-runner service, see
+claude_runner.py) according to an `llm` choice — explicit per call/job, else the
+live setting (see choice.py). Keep this surface small and provider-neutral.
+
+Claude is text-only: requests carrying a video (genai Content) always go to Gemini,
+as do token counts. A failed Claude call falls back to Gemini when the
+"claude_fallback_to_gemini" setting is on.
+
+The rest of this module is the Gemini side.
 
 Rate limiting, per model:
   * requests per DAY (RPD): counted in the DB per Pacific-time day. A model at its
@@ -29,6 +36,9 @@ from google.genai import types
 from app import config, events
 from app.config import GEMINI_API_KEY
 from app.db import repos
+from app.llm import choice as choice_mod
+from app.llm import claude_runner
+from app.llm.choice import LLMChoice
 
 # Fallback chain — first model that works wins. Order matters (best first); the
 # last one is the safety net. Daily request limits come from config.
@@ -99,9 +109,12 @@ def remaining_requests() -> int:
     return sum(max(0, DAILY_LIMITS[m] - used.get(m, {}).get("requests", 0)) for m in MODELS)
 
 
-def ensure_capacity(requests_needed: int) -> None:
-    """Fail fast, before any work is spent, if today's remaining requests can't
-    cover a multi-request task (a sliced video / chunked transcript)."""
+def ensure_capacity(requests_needed: int, llm: "str | LLMChoice | None" = None) -> None:
+    """Fail fast, before any work is spent, if today's remaining Gemini requests
+    can't cover a multi-request task (a sliced video / chunked transcript). Claude
+    has no daily count we can see, so this is a no-op for it."""
+    if choice_mod.resolve(llm).provider == "claude":
+        return
     left = remaining_requests()
     if left < requests_needed:
         raise LLMRateLimited(
@@ -185,8 +198,36 @@ def _retry_delay(e: Exception) -> float:
     return min(max(d, 5.0), _MAX_COOLDOWN_SECONDS)
 
 
-def generate(contents: Any, *, est_tokens: Optional[int] = None,
-             config_: Any = None) -> tuple[str, str]:
+def generate(contents: Any, *, input: Optional[str] = None, llm: "str | LLMChoice | None" = None,
+             est_tokens: Optional[int] = None, config_: Any = None) -> tuple[str, str]:
+    """Return (text, model_used), from whichever provider `llm` (or the live setting)
+    picks. `contents` is the instructions (a string) or, Gemini only, a genai
+    Content (e.g. a video); `input` is the material to work on (a transcript),
+    appended to the prompt for Gemini and sent as the runner's `input` for Claude.
+    Raises LLMRateLimited if the provider is rate limited (the worker retries the
+    job later), RuntimeError on other failure."""
+    picked = choice_mod.resolve(llm)
+    if input is not None:
+        if not isinstance(contents, str):
+            raise ValueError("input= needs a string prompt")
+    if picked.provider == "claude" and isinstance(contents, str) and config_ is None:
+        try:
+            text, model, _usage = claude_runner.run(contents, input=input, model=picked.model)
+            return text, model
+        except claude_runner.ClaudeRunnerError as e:
+            if choice_mod.fallback_enabled():
+                events.log("warn", "llm", f"Claude failed — falling back to Gemini: {str(e)[:300]}")
+            elif e.is_rate_limit:
+                raise LLMRateLimited(f"Claude rate limited: {e}", retry_after=e.retry_after) from e
+            else:
+                raise RuntimeError(f"Claude failed: {e}") from e
+    if input is not None:
+        contents = contents + input
+    return _generate_gemini(contents, est_tokens=est_tokens, config_=config_)
+
+
+def _generate_gemini(contents: Any, *, est_tokens: Optional[int] = None,
+                     config_: Any = None) -> tuple[str, str]:
     """Return (text, model_used). `contents` is a prompt string or genai Content;
     `est_tokens` is the expected input size (inferred for plain strings, required
     for anything else, e.g. video). Raises LLMRateLimited if every model is rate

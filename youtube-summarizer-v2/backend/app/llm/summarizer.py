@@ -6,6 +6,7 @@ goes through the provider abstraction.
 """
 from typing import Optional
 
+from app.llm import choice as choice_mod
 from app.llm import provider as provider_mod
 from app.llm.provider import LLMRateLimited, generate
 
@@ -60,15 +61,20 @@ def _chunks(text: str) -> list[str]:
 
 
 def summarize(transcript: str, *, detail: int = 2, channel_name: Optional[str] = None,
-              video_title: Optional[str] = None) -> tuple[str, str]:
-    """Return (summary_markdown, model_used). Raises on failure."""
+              video_title: Optional[str] = None, llm: Optional[str] = None) -> tuple[str, str]:
+    """Return (summary_markdown, model_used). `llm` is a choice spec ("gemini",
+    "claude:<model>"); None uses the live setting. Raises on failure."""
     context = _context_block(channel_name, video_title)
+    # Resolve once so every chunk of one video goes to the same model even if the
+    # setting is changed mid-way.
+    picked = choice_mod.resolve(llm)
 
     # Same up-front check as the video path: each chunk is a request, plus one to combine.
-    provider_mod.ensure_capacity(1 if len(transcript) <= MAX_SINGLE_PASS_CHARS else len(_chunks(transcript)) + 1)
+    provider_mod.ensure_capacity(
+        1 if len(transcript) <= MAX_SINGLE_PASS_CHARS else len(_chunks(transcript)) + 1, llm=picked)
 
     if len(transcript) <= MAX_SINGLE_PASS_CHARS:
-        return generate(DETAIL_PROMPTS[detail] + context + transcript)
+        return generate(DETAIL_PROMPTS[detail] + context, input=transcript, llm=picked)
 
     # Long transcript: summarize each chunk, then consolidate.
     chunk_instructions = (
@@ -78,7 +84,7 @@ def summarize(transcript: str, *, detail: int = 2, channel_name: Optional[str] =
     partials: list[str] = []
     last_model = ""
     for chunk in _chunks(transcript):
-        text, last_model = generate(chunk_instructions + context + chunk)
+        text, last_model = generate(chunk_instructions + context, input=chunk, llm=picked)
         partials.append(text)  # generate() paces chunks against the per-minute token quota
 
     combined = "\n\n".join(partials)
@@ -86,16 +92,18 @@ def summarize(transcript: str, *, detail: int = 2, channel_name: Optional[str] =
         "You are given summaries of parts of a YouTube video. Combine them into a "
         "single, well-structured summary that preserves all key points and details.\n\n"
     )
-    return generate(final_instructions + context + combined)
+    return generate(final_instructions + context, input=combined, llm=picked)
 
 
 def safe_summarize(transcript: str, *, detail: int = 2, channel_name: Optional[str] = None,
-                   video_title: Optional[str] = None) -> tuple[Optional[tuple[str, str]], Optional[str]]:
+                   video_title: Optional[str] = None,
+                   llm: Optional[str] = None) -> tuple[Optional[tuple[str, str]], Optional[str]]:
     """Return ((summary_markdown, model_used), None) on success, or
     (None, error_detail) on failure — the caller records/emails the detail
     instead of the error being lost to a print."""
     try:
-        return summarize(transcript, detail=detail, channel_name=channel_name, video_title=video_title), None
+        return summarize(transcript, detail=detail, channel_name=channel_name, video_title=video_title,
+                         llm=llm), None
     except LLMRateLimited:
         raise  # not a failure of this video: the worker retries the job later
     except Exception as e:  # noqa: BLE001

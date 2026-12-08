@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app import config, events, scheduler
 from app.db import repos
-from app.llm import provider
+from app.llm import choice, provider
 from app.security import require_auth
 from app.worker import worker
 from app.youtube import gate
@@ -62,6 +62,9 @@ def _config_snapshot() -> dict:
         "ytdlp_version": ytdlp_version,
         "python_version": sys.version.split()[0],
         "gemini_key_set": bool(config.GEMINI_API_KEY),
+        "llm": choice.current().label,
+        "claude_runner_configured": config.claude_configured(),
+        "claude_runner_profile": config.CLAUDE_RUNNER_PROFILE,
         "email_configured": bool(config.EMAIL_USERNAME and config.EMAIL_SENDTO),
         "app_base_url_set": bool(config.APP_BASE_URL),
         "data_dir": str(config.DATA_DIR),
@@ -161,6 +164,9 @@ def _health_checks(*, now: int, worker_state: dict, backoff: dict, problems: dic
         add("curl_cffi", "warn", "YTDLP_IMPERSONATE is set but curl_cffi is not installed", "Impersonation is ignored.")
     if not cfg["gemini_key_set"]:
         add("gemini", "bad", "GEMINI_API_KEY is not set", "Summaries cannot be generated.")
+    if choice.settings()["llm_provider"] == "claude" and not cfg["claude_runner_configured"]:
+        add("claude", "warn", "Claude is selected but claude-runner isn't configured",
+            "Set CLAUDE_RUNNER_URL and CLAUDE_RUNNER_KEY. Gemini is being used meanwhile.")
     if not cfg["email_configured"]:
         add("email", "warn", "Email is not configured", "Summaries and failure alerts won't be emailed.")
     if scheduler.next_poll_at() is None:

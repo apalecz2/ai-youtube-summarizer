@@ -486,14 +486,39 @@ def library_facets() -> dict:
 
 # ── Fetch jobs (the work queue) ───────────────────────────────
 def enqueue_job(*, video_id: str, scheduled_at: int, job_type: str = "transcript",
-                priority: int = 0, detail_level: int = 2, send_email: bool = True) -> int:
+                priority: int = 0, detail_level: int = 2, send_email: bool = True,
+                llm: Optional[str] = None) -> int:
+    """`llm` pins the job to a provider/model ("gemini", "claude:<model>"); None
+    means whatever Settings says when the job runs."""
     with db() as conn:
         cur = conn.execute(
-            """INSERT INTO fetch_jobs (video_id, job_type, priority, scheduled_at, detail_level, send_email)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (video_id, job_type, priority, scheduled_at, detail_level, 1 if send_email else 0),
+            """INSERT INTO fetch_jobs (video_id, job_type, priority, scheduled_at, detail_level, send_email, llm)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (video_id, job_type, priority, scheduled_at, detail_level, 1 if send_email else 0, llm),
         )
         return cur.lastrowid
+
+
+# ── Settings (live, edited from the UI) ───────────────────────
+def get_settings() -> dict[str, Any]:
+    with db() as conn:
+        rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    out: dict[str, Any] = {}
+    for r in rows:
+        try:
+            out[r["key"]] = json.loads(r["value"])
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def set_settings(values: dict[str, Any]) -> None:
+    with db() as conn:
+        conn.executemany(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [(k, json.dumps(v)) for k, v in values.items()],
+        )
 
 
 def claim_due_job(now: Optional[int] = None, exclude_video_id: Optional[str] = None) -> Optional[dict]:

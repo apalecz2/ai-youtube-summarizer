@@ -320,3 +320,13 @@ mark.active { background: var(--warn); color: #111; }
   border: 1px solid rgba(224, 168, 61, 0.4); border-radius: 8px;
 }
 .hl-banner button:not(.link-button) { padding: 2px 9px; font-size: 13px; }
+
+/* Settings page: label / control pairs */
+.settings-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 10px 16px;
+  align-items: center;
+  margin: 12px 0;
+}
+.settings-grid select { justify-self: start; }

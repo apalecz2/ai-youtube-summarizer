@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
-import type { SummaryListItem, Video } from "../types";
+import LLMSelect from "../components/LLMSelect";
+import type { SettingsResponse, SummaryListItem, Video } from "../types";
 import { fmtDate, fmtDuration, isRateLimited } from "../util";
 
 const RECENT = 10;
@@ -12,6 +13,8 @@ export default function SummariesPage() {
   const [loading, setLoading] = useState(true);
   const [url, setUrl] = useState("");
   const [detail, setDetail] = useState(2);
+  const [llm, setLlm] = useState("");   // "" = Settings default
+  const [llmSettings, setLlmSettings] = useState<SettingsResponse | null>(null);
   const [msg, setMsg] = useState("");
   const [quickQ, setQuickQ] = useState("");
   const navigate = useNavigate();
@@ -23,6 +26,7 @@ export default function SummariesPage() {
     api.listVideos("failed").then((r) => setFailures(r.videos)).catch(() => setFailures([]));
   };
   useEffect(() => {
+    api.getSettings().then(setLlmSettings).catch(() => {});
     refresh();
     const t = setInterval(refresh, 15000);
     return () => clearInterval(t);
@@ -32,7 +36,7 @@ export default function SummariesPage() {
     e.preventDefault();
     setMsg("");
     try {
-      await api.summarize(url, detail);
+      await api.summarize(url, detail, llm);
       setMsg("Queued — it will appear here once fetched (spread out to mimic real browsing).");
       setUrl("");
     } catch (err) {
@@ -105,6 +109,7 @@ export default function SummariesPage() {
             <option value={2}>Thorough</option>
             <option value={3}>Expert</option>
           </select>
+          <LLMSelect value={llm} onChange={setLlm} settings={llmSettings} />
           <button className="primary" disabled={!url}>Summarize</button>
           <button type="button" onClick={poll}>Poll channels</button>
         </form>

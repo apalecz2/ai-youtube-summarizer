@@ -141,6 +141,20 @@ def init_db() -> None:
             )
         """)
         c.execute("CREATE INDEX IF NOT EXISTS idx_jobs_pickup ON fetch_jobs(status, scheduled_at)")
+        # Additive: the LLM a job was pinned to ("gemini" / "claude:<model>"), e.g.
+        # chosen beside the URL on a manual summarize. NULL = the current setting.
+        job_cols = {r["name"] for r in c.execute("PRAGMA table_info(fetch_jobs)").fetchall()}
+        if "llm" not in job_cols:
+            c.execute("ALTER TABLE fetch_jobs ADD COLUMN llm TEXT")
+
+        # Live app settings editable from the UI (e.g. which LLM to use). Key/value,
+        # values JSON-encoded; a missing key means "use the default in code".
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
 
         # Single-row global backoff state (item 6).
         c.execute("""

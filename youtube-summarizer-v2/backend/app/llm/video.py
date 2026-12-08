@@ -2,6 +2,8 @@
 
 This is the fallback while the main yt-dlp path is suspended (see youtube/gate.py).
 Gemini reads the video itself, so nothing here touches YouTube from our IP.
+This path is Gemini-only whatever the LLM setting says (Claude can't watch a video
+from its URL), so every generate() call below is pinned to "gemini".
 
 Cost/limits: a video is ~VIDEO_TOKENS_PER_SECOND input tokens per second, and each
 model has a per-minute input-token quota. Videos too big for one request are cut
@@ -19,6 +21,7 @@ from app.llm import provider
 from app.llm.summarizer import DETAIL_PROMPTS, _context_block
 
 _PROMPT_OVERHEAD_TOKENS = 700   # the instructions around the video
+_GEMINI = "gemini"
 
 
 def _url(video_id: str) -> str:
@@ -60,13 +63,13 @@ def summarize_video(video_id: str, *, duration: int, detail: int = 2,
     slices = max(1, math.ceil(duration / max_slice))
     # Each slice is a request, plus one to consolidate. Check today's remaining
     # requests up front so a video we can't finish isn't half-processed and wasted.
-    provider.ensure_capacity(slices + 1 if slices > 1 else 1)
+    provider.ensure_capacity(slices + 1 if slices > 1 else 1, llm=_GEMINI)
 
     if slices == 1:
         prompt = _adapt(DETAIL_PROMPTS[detail]) + context
         return provider.generate(
             types.Content(parts=[_video_part(video_id), types.Part(text=prompt)]),
-            est_tokens=duration * rate + _PROMPT_OVERHEAD_TOKENS,
+            est_tokens=duration * rate + _PROMPT_OVERHEAD_TOKENS, llm=_GEMINI,
         )
 
     length = math.ceil(duration / slices)
@@ -83,7 +86,7 @@ def summarize_video(video_id: str, *, duration: int, detail: int = 2,
         )
         text, model = provider.generate(
             types.Content(parts=[_video_part(video_id, start, end), types.Part(text=prompt)]),
-            est_tokens=(end - start) * rate + _PROMPT_OVERHEAD_TOKENS,
+            est_tokens=(end - start) * rate + _PROMPT_OVERHEAD_TOKENS, llm=_GEMINI,
         )
         partials.append(f"[Part {i + 1} ({_mmss(start)}–{_mmss(end)})]\n{text}")
 
@@ -92,4 +95,4 @@ def summarize_video(video_id: str, *, duration: int, detail: int = 2,
         "well-structured summary that preserves all key points and details.\n\n"
         + _adapt(DETAIL_PROMPTS[detail]) + context + "\n\n".join(partials)
     )
-    return provider.generate(final)
+    return provider.generate(final, llm=_GEMINI)

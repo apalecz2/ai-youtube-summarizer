@@ -8,6 +8,7 @@ import VideoPage from "./pages/VideoPage";
 import LibraryPage from "./pages/LibraryPage";
 import ChannelsPage from "./pages/ChannelsPage";
 import SystemPage from "./pages/SystemPage";
+import SettingsPage from "./pages/SettingsPage";
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -28,6 +29,7 @@ export default function App() {
           <NavLink to="/library">Library</NavLink>
           <NavLink to="/channels">Channels</NavLink>
           <NavLink to="/system">System</NavLink>
+          <NavLink to="/settings">Settings</NavLink>
         </nav>
         <span className="spacer" />
         <button onClick={() => api.logout().then(() => setAuthed(false))}>Log out</button>
@@ -42,6 +44,7 @@ export default function App() {
         <Route path="/search" element={<LegacySearchRedirect />} />
         <Route path="/channels" element={<ChannelsPage />} />
         <Route path="/system" element={<SystemPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
       </Routes>
     </div>
   );
