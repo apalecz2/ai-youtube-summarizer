@@ -45,7 +45,7 @@ function form(data: Record<string, string>): RequestInit {
 
 export const api = {
   // ── Auth ──
-  me: () => req<{ authenticated: boolean }>("/auth/me"),
+  me: () => req<{ authenticated: boolean; login_required: boolean }>("/auth/me"),
   login: (password: string) => req<{ status: string }>("/auth/login", form({ password })),
   logout: () => req<{ status: string }>("/auth/logout", { method: "POST" }),
 

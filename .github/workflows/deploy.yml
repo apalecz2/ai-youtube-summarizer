@@ -13,15 +13,14 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Install cloudflared
-        run: |
-          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
-
-          echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
-            | sudo tee /etc/apt/sources.list.d/cloudflared.list
-
-          sudo apt-get update
-          sudo apt-get install -y cloudflared
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          # Wait until the mini PC is reachable before using SSH.
+          ping: debianminipc.tail31a921.ts.net
 
       - name: Set up SSH for deploy user
         run: |
@@ -32,15 +31,14 @@ jobs:
           echo "${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
 
-          # SSH config with Cloudflare Access + custom port
+          # SSH config with custom port (reached over Tailscale)
           cat << 'EOF' > ~/.ssh/config
           Host debianMiniPC
-            HostName ssh-v2.aidenpaleczny.com
+            HostName debianminipc.tail31a921.ts.net
             User deploy
             Port 1919
             IdentityFile ~/.ssh/id_ed25519
             StrictHostKeyChecking no
-            ProxyCommand cloudflared access ssh --hostname %h --id ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }} --secret ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}
           EOF
 
           chmod 600 ~/.ssh/config

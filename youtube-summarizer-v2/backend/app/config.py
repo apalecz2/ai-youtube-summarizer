@@ -39,6 +39,8 @@ DB_PATH = DATA_DIR / "data.db"
 APP_PASSWORD_SHA256 = os.getenv("APP_PASSWORD_SHA256", "")
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 API_AUTH_TOKEN = os.getenv("API_AUTH_TOKEN", "")
+# No login at all. Only safe when a private network (e.g. Tailscale) is the sole way in.
+AUTH_DISABLED = os.getenv("AUTH_DISABLED", "").strip().lower() in ("1", "true", "yes")
 SESSION_COOKIE_NAME = "yts_session"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 days
 

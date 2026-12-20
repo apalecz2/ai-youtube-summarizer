@@ -22,4 +22,7 @@ def logout(response: Response):
 
 @router.get("/me")
 def me(session: str | None = Cookie(None, alias=config.SESSION_COOKIE_NAME)):
-    return {"authenticated": security._session_valid(session)}
+    return {
+        "authenticated": config.AUTH_DISABLED or security._session_valid(session),
+        "login_required": not config.AUTH_DISABLED,
+    }

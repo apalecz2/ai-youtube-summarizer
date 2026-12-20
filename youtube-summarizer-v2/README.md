@@ -73,6 +73,7 @@ youtube-summarizer-v2/
 | `APP_PASSWORD_SHA256` | SHA-256 of your web login password (see below) |
 | `SESSION_SECRET` | any long random string (signs session cookies) |
 | `API_AUTH_TOKEN` | random hex; sent as `X-API-Key` by scripts |
+| `AUTH_DISABLED` | *(optional)* `true` turns off the login. Only for private-network access (e.g. Tailscale), never with a public tunnel |
 | `GEMINI_API_KEY` | Google Gemini key |
 | `EMAIL_*`, `GMAIL_*` | Gmail OAuth2 SMTP (same as v1) |
 | `YTDLP_COOKIES_FILE` | path to the exported cookies (default `data/cookies.txt`) |

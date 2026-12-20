@@ -12,9 +12,13 @@ import SettingsPage from "./pages/SettingsPage";
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
+  const [loginRequired, setLoginRequired] = useState(true);
 
   useEffect(() => {
-    api.me().then((r) => setAuthed(r.authenticated)).catch(() => setAuthed(false));
+    api.me().then((r) => {
+      setLoginRequired(r.login_required);
+      setAuthed(r.authenticated);
+    }).catch(() => setAuthed(false));
   }, []);
 
   if (authed === null) return <div className="app"><p className="muted">Loading…</p></div>;
@@ -32,7 +36,7 @@ export default function App() {
           <NavLink to="/settings">Settings</NavLink>
         </nav>
         <span className="spacer" />
-        <button onClick={() => api.logout().then(() => setAuthed(false))}>Log out</button>
+        {loginRequired && <button onClick={() => api.logout().then(() => setAuthed(false))}>Log out</button>}
       </header>
 
       <StatusBar />

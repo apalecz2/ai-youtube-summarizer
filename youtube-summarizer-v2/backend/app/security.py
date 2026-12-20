@@ -6,6 +6,8 @@ Two accepted credentials, either of which satisfies `require_auth`:
 
 The web password is checked against a SHA-256 hash from the env, never stored
 plaintext. Session cookies are signed (itsdangerous) so they can't be forged.
+
+AUTH_DISABLED=true skips all of this, for private-network-only deployments.
 """
 import hashlib
 import hmac
@@ -62,7 +64,11 @@ def _api_key_valid(key: str | None) -> bool:
 def require_auth(
     x_api_key: str | None = Header(None),
     session: str | None = Cookie(None, alias=config.SESSION_COOKIE_NAME),
+    sec_fetch_site: str | None = Header(None),
 ) -> None:
+    # With no cookie needed, other websites open in your browser could call the API.
+    if config.AUTH_DISABLED and sec_fetch_site != "cross-site":
+        return
     if _session_valid(session) or _api_key_valid(x_api_key):
         return
     raise HTTPException(status_code=401, detail="Unauthorized")

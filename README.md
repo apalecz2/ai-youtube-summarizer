@@ -69,7 +69,7 @@ So I rewrote it. **v2** (in [`youtube-summarizer-v2/`](youtube-summarizer-v2)) i
 >I have this deployed on a mini PC at home running Debian, using Docker. A Cloudflare tunnel exposes it securely to the internet without any port forwarding on my local network. Since this is just for me (low traffic), this setup works nicely.
 
 - **No external scheduler needed anymore.** v1 relied on [a separate service](https://github.com/apalecz2/home-server-scheduler) hitting `/poll` every half hour. v2 runs its own scheduler inside the app.
-- **Deploys are automatic.** Pushing to `main` runs a GitHub Actions workflow ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) that SSHes into the mini PC through Cloudflare Access, pulls the latest code and rebuilds the container.
+- **Deploys are automatic.** Pushing to `main` runs a GitHub Actions workflow ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) that joins my Tailscale network, SSHes into the mini PC, pulls the latest code and rebuilds the container.
 - **yt-dlp stays current.** It's installed in its own Docker layer that gets refreshed on every deploy, since YouTube breaks it pretty often and fixes come out every few weeks.
 
 ---
@@ -117,7 +117,7 @@ Everything that touches YouTube goes through the single worker and the "gate" th
 | **Database** | SQLite (WAL mode) with FTS5 full-text search |
 | **YouTube** | `yt-dlp` (metadata + subtitles), RSS feeds (discovery) |
 | **Email** | Gmail OAuth2 (SMTP) |
-| **Deployment** | Docker, Docker Compose, GitHub Actions, Cloudflare Tunnel |
+| **Deployment** | Docker, Docker Compose, GitHub Actions, Tailscale, Cloudflare Tunnel |
 
 ---
 
@@ -160,11 +160,12 @@ Everything that touches YouTube goes through the single worker and the "gate" th
 | `APP_PASSWORD_SHA256` | SHA-256 hash of the web app password |
 | `SESSION_SECRET` | Any long random string (signs the login cookie) |
 | `API_AUTH_TOKEN` | Random string scripts send as `X-API-Key` |
+| `AUTH_DISABLED` | *(optional)* `true` turns off the login. Only for private-network access (e.g. Tailscale), never with a public tunnel |
 | `GEMINI_API_KEY` | Google Gemini API key |
 | `EMAIL_USERNAME`, `EMAIL_SENDTO` | Gmail account to send from, and where to send summaries |
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Gmail OAuth2 credentials |
 | `YTDLP_COOKIES_FILE` | Path to the exported cookies (default `data/cookies.txt`) |
-| `APP_BASE_URL` | *(optional)* Public URL of the app, used for the "Open in app" link in emails |
+| `APP_BASE_URL` | *(optional)* Public URL of the app, used for the "Open in app" link in emails. Leave blank to omit the link |
 
 To generate the password hash:
 ```bash
