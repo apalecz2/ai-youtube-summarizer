@@ -62,7 +62,7 @@ CLAUDE_RUNNER_TIMEOUT_SECONDS = _int("CLAUDE_RUNNER_TIMEOUT_SECONDS", 600)
 # Models offered in the UI, in order (the first is the default). Anything the
 # `claude --model` flag accepts works here: full IDs or aliases like "sonnet".
 CLAUDE_MODELS = [m.strip() for m in os.getenv(
-    "CLAUDE_MODELS", "claude-sonnet-5-5,claude-opus-5-5,claude-haiku-5-5,claude-fable-5-2",
+    "CLAUDE_MODELS", "claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5,claude-fable-5-2",
 ).split(",") if m.strip()]
 # Gemini or Claude for new work, when nothing is saved in Settings yet.
 DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "gemini")
