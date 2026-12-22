@@ -6,11 +6,13 @@
  * translates them into the backend's /api/library parameters.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { Icon, PageHeader, Skeleton } from "../components/ui";
+import VideoRow from "../components/VideoRow";
 import type { LibraryFacets, LibraryItem, LibrarySource } from "../types";
 import { Highlighted, cleanSnippet } from "../highlight";
-import { fmtAgo, fmtDay, fmtDuration } from "../util";
+import { DETAIL, fmtDay } from "../util";
 
 const PAGE = 30;
 const SOURCES: { key: LibrarySource; label: string }[] = [
@@ -27,7 +29,6 @@ const LENGTHS: Record<string, { label: string; min?: number; max?: number }> = {
   long: { label: "30–60 min", min: 1800, max: 3600 },
   xl: { label: "Over 1 hour", min: 3600 },
 };
-const DETAIL: Record<string, string> = { "1": "Overview", "2": "Thorough", "3": "Expert" };
 const SORTS: Record<string, string> = {
   relevance: "Best match", newest: "Newest summaries", oldest: "Oldest summaries",
   published: "Recently published", longest: "Longest", shortest: "Shortest", title: "Title A–Z",
@@ -208,12 +209,14 @@ export default function LibraryPage() {
 
   return (
     <>
-      <div className="library-search">
-        <span className="library-search-icon" aria-hidden>⌕</span>
+      <PageHeader title="Library" />
+
+      <div className="search">
+        <Icon name="search" />
         <input
           ref={inputRef}
           type="search"
-          placeholder="Search titles, channels, summaries and transcripts…   ( / )"
+          placeholder="Search titles, channels, summaries and transcripts"
           value={text}
           autoFocus
           onChange={(e) => setText(e.target.value)}
@@ -225,11 +228,11 @@ export default function LibraryPage() {
       <details className="search-tips">
         <summary>Search tips</summary>
         <ul>
-          <li><code>neural network</code> — both words, anywhere (matches “networks”, “learned”… too)</li>
-          <li><code>"gradient descent"</code> — exact phrase</li>
-          <li><code>python OR rust</code> — either word</li>
-          <li><code>-crypto</code> — exclude videos that mention it</li>
-          <li><code>neuro*</code> — words starting with “neuro”</li>
+          <li><code>neural network</code>: both words, anywhere (matches “networks”, “learned”… too)</li>
+          <li><code>"gradient descent"</code>: exact phrase</li>
+          <li><code>python OR rust</code>: either word</li>
+          <li><code>-crypto</code>: exclude videos that mention it</li>
+          <li><code>neuro*</code>: words starting with “neuro”</li>
           <li>Press <kbd>/</kbd> to jump to the search box, <kbd>Esc</kbd> to clear it.</li>
         </ul>
       </details>
@@ -289,8 +292,8 @@ export default function LibraryPage() {
 
         <span className="spacer" />
 
-        <label className="sort-label">
-          <span className="muted">Sort</span>
+        <label className="row">
+          <span className="label">Sort</span>
           <select value={sort} onChange={(e) => update({ sort: e.target.value })} aria-label="Sort">
             {Object.entries(SORTS)
               .filter(([k]) => k !== "relevance" || searching)
@@ -301,7 +304,7 @@ export default function LibraryPage() {
 
       {searching && (
         <div className="scope-row">
-          <span className="muted">Search in:</span>
+          <span className="label">Search in</span>
           {SOURCES.map((s) => (
             <button
               key={s.key}
@@ -310,21 +313,21 @@ export default function LibraryPage() {
               aria-pressed={scope.has(s.key)}
               onClick={() => toggleScope(s.key)}
             >
-              {scope.has(s.key) ? "✓ " : ""}{s.label}
+              {s.label}
             </button>
           ))}
         </div>
       )}
 
       <div className="results-meta">
-        <span className="muted">
-          {loading ? "Searching…" : error ? "" : searching
+        <span className="muted" role="status">
+          {loading ? (searching ? "Searching…" : "Loading…") : error ? "" : searching
             ? `${total} result${total === 1 ? "" : "s"}${facets ? ` of ${facets.total}` : ""}`
             : `${total} summar${total === 1 ? "y" : "ies"}${chips.length && facets ? ` of ${facets.total}` : ""}`}
         </span>
         {chips.map((c) => (
-          <button key={c.label} type="button" className="chip" onClick={() => update(c.clear)} title="Remove filter">
-            {c.label} <span aria-hidden>×</span>
+          <button key={c.label} type="button" className="chip" onClick={() => update(c.clear)} aria-label={`Remove filter: ${c.label}`}>
+            {c.label} <Icon name="close" />
           </button>
         ))}
         {(chips.length > 0 || searching) && (
@@ -332,47 +335,43 @@ export default function LibraryPage() {
         )}
       </div>
 
-      {error && <div className="card error-banner">Search failed: {error}</div>}
+      {error && <div className="notice bad" role="alert">Couldn’t load the library: {error}</div>}
 
       {!loading && !error && items.length === 0 && (
         <div className="empty">
           {facets?.total === 0
-            ? "No summaries yet. Add channels or summarize a URL from the Summaries page."
-            : <>No matches.{(chips.length > 0 || searching) && <> <button type="button" className="link-button" onClick={clearAll}>Clear search & filters</button></>}</>}
+            ? <><strong>No summaries yet</strong>Add a channel, or paste a link on the Summaries page.</>
+            : <><strong>No matches</strong><button type="button" className="link-button" onClick={clearAll}>Clear search and filters</button></>}
         </div>
       )}
 
+      {loading && items.length === 0 && <Skeleton />}
       <div className={loading && items.length ? "results stale" : "results"}>
         {items.map((r) => (
-          <Link
+          <VideoRow
             key={r.video_id}
+            item={r}
             to={`/videos/${r.video_id}${hl ? `?${hl}` : ""}`}
             state={{ from }}
-            className="card result"
+            title={r.title_hl ? <Highlighted text={r.title_hl} /> : undefined}
+            meta={<>
+              {r.published_at ? <span>Published {fmtDay(r.published_at)}</span> : null}
+              <span>{DETAIL[r.detail_level] ?? `Level ${r.detail_level}`}</span>
+              {r.has_quiz && <span>Has quiz</span>}
+            </>}
+            aside={r.sources.length > 0 && (
+              <span className="sources" aria-label={`Matched in ${r.sources.join(", ")}`}>
+                {r.sources.map((s) => <span key={s} className="pill">{s}</span>)}
+              </span>
+            )}
           >
-            <div className="result-head">
-              <h3>{r.title_hl ? <Highlighted text={r.title_hl} /> : (r.title ?? r.video_id)}</h3>
-              {r.sources.length > 0 && (
-                <span className="result-sources">
-                  {r.sources.map((s) => <span key={s} className="pill">{s}</span>)}
-                </span>
-              )}
-            </div>
-            <div className="muted result-meta">
-              <span>{r.channel_name ?? "Unknown channel"}</span>
-              {r.duration ? <span>{fmtDuration(r.duration)}</span> : null}
-              {r.published_at ? <span title="Published">Published {fmtDay(r.published_at)}</span> : null}
-              <span title={`Summarized ${fmtDay(r.created_at)}`}>Summarized {fmtAgo(r.created_at)}</span>
-              <span>{DETAIL[String(r.detail_level)] ?? `Level ${r.detail_level}`}</span>
-              {r.has_quiz && <span>Quiz ✓</span>}
-            </div>
             {r.snippet && (
               <p className="snippet">
-                {r.snippet_source === "transcript" && <span className="snippet-src">Transcript</span>}
+                {r.snippet_source === "transcript" && <span className="muted">Transcript: </span>}
                 <Highlighted text={cleanSnippet(r.snippet)} />
               </p>
             )}
-          </Link>
+          </VideoRow>
         ))}
       </div>
 

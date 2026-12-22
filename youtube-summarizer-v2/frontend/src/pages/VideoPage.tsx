@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -7,8 +7,9 @@ import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { api } from "../api";
 import type { VideoDetail } from "../types";
-import { fmtDate, fmtDuration, statusPill, isRateLimited } from "../util";
+import { DETAIL, fmtAgo, fmtDate, fmtDay, fmtDuration, statusPill, isRateLimited } from "../util";
 import QuizView from "../components/QuizView";
+import { Icon, Skeleton, toast, toastError, useTitle } from "../components/ui";
 import VideoTrace from "../components/VideoTrace";
 import { countMatches, rehypeMarkTerms, splitMatches, termsRegex } from "../highlight";
 
@@ -17,7 +18,6 @@ export default function VideoPage() {
   const [data, setData] = useState<VideoDetail | null>(null);
   const [error, setError] = useState("");
   const [showTranscript, setShowTranscript] = useState(false);
-  const [action, setAction] = useState("");
   // Search terms carried over from the Library (?hl=term&hl=term).
   const [sp, setSp] = useSearchParams();
   const location = useLocation();
@@ -25,31 +25,33 @@ export default function VideoPage() {
   const terms = sp.getAll("hl");
   const termsKey = JSON.stringify(terms);
   const regex = useMemo(() => termsRegex(terms), [termsKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [activeHit, setActiveHit] = useState(0);
+  const [activeHit, setActiveHit] = useState(-1); // -1 until the first jump
   const transcriptRef = useRef<HTMLDivElement>(null);
 
-  async function retry() {
-    try {
-      await api.retryVideo(id);
-      setAction("Re-queued — it'll reprocess shortly.");
-    } catch (e) {
-      setAction(`Error: ${(e as Error).message}`);
-    }
-  }
+  const load = useCallback(
+    () => api.getVideo(id).then((d) => { setData(d); setError(""); }).catch((e) => setError((e as Error).message)),
+    [id],
+  );
+  useEffect(() => { setData(null); setError(""); load(); }, [load]);
+  useTitle(data?.video.title);
 
-  async function dismiss() {
-    try {
-      await api.dismissVideo(id);
-      setAction("Dismissed — removed from 'needs attention'.");
-    } catch (e) {
-      setAction(`Error: ${(e as Error).message}`);
-    }
-  }
-
+  // Still in the queue: keep checking so the summary shows up on its own.
+  const waiting = data?.video.status === "queued" || data?.video.status === "fetching";
   useEffect(() => {
-    setData(null);
-    api.getVideo(id).then(setData).catch((e) => setError((e as Error).message));
-  }, [id]);
+    if (!waiting) return;
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [waiting, load]);
+
+  async function act(call: Promise<unknown>, done: string) {
+    try {
+      await call;
+      toast(done);
+      load();
+    } catch (e) {
+      toastError(e);
+    }
+  }
 
   const summaryHits = useMemo(() => countMatches(data?.summary?.summary_md ?? "", regex), [data, regex]);
   const transcriptPieces = useMemo(
@@ -61,7 +63,7 @@ export default function VideoPage() {
   // Matches only in the transcript? Open it so the hit is visible straight away.
   useEffect(() => {
     if (transcriptHits > 0 && summaryHits === 0) setShowTranscript(true);
-    setActiveHit(0);
+    setActiveHit(-1);
   }, [transcriptHits, summaryHits]);
 
   function jumpTo(i: number) {
@@ -70,9 +72,8 @@ export default function VideoPage() {
     setActiveHit(n);
     setShowTranscript(true);
     requestAnimationFrame(() => {
-      const el = transcriptRef.current?.querySelector(`[data-hit="${n}"]`) as HTMLElement | null;
-      const box = transcriptRef.current;
-      if (el && box) box.scrollTo({ top: el.offsetTop - box.offsetTop - box.clientHeight / 2, behavior: "smooth" });
+      // Scrolls the transcript box and the page, so the match is visible from anywhere.
+      transcriptRef.current?.querySelector(`[data-hit="${n}"]`)?.scrollIntoView({ block: "center" });
     });
   }
 
@@ -80,79 +81,82 @@ export default function VideoPage() {
     setSp((prev) => { const next = new URLSearchParams(prev); next.delete("hl"); return next; }, { replace: true, state: location.state });
   }
 
-  if (error) return <div className="empty">Error: {error}</div>;
-  if (!data) return <p className="muted">Loading…</p>;
+  const back = (
+    <Link className="back" to={backTo ?? "/library"}>
+      <Icon name="back" />{backTo === "/" ? "Summaries" : backTo ? "Back to results" : "Library"}
+    </Link>
+  );
+  if (!data) {
+    return (
+      <div className="narrow">
+        {back}
+        {error ? <div className="notice bad" role="alert">Couldn’t load this video: {error}</div> : <Skeleton rows={3} />}
+      </div>
+    );
+  }
 
   const { video, summary, transcript } = data;
+  const failed = video.status === "failed";
+  const limited = isRateLimited(video.skip_reason);
 
   return (
-    <>
-      <p>
-        {backTo
-          ? <Link to={backTo}>← Back to results</Link>
-          : <Link to="/library">← Back to library</Link>}
-      </p>
+    <div className="narrow">
+      {back}
+
+      <header className="video-title">
+        <h1>{video.title ?? video.video_id}</h1>
+        <div className="row between">
+          <div className="muted meta">
+            <span>{video.channel_name ?? "Unknown channel"}</span>
+            {video.duration ? <span>{fmtDuration(video.duration)}</span> : null}
+            {video.published_at ? <span>Published {fmtDay(video.published_at)}</span> : null}
+            {video.status !== "summarized" && <span><span className={`pill ${statusPill(video.status)}`}>{video.status}</span></span>}
+          </div>
+          {video.url && (
+            <a className="button" href={video.url} target="_blank" rel="noreferrer">Watch on YouTube<Icon name="external" /></a>
+          )}
+        </div>
+        {video.skip_reason && !failed && <p className="muted" style={{ marginTop: 10 }}>Note: {video.skip_reason}</p>}
+      </header>
 
       {regex && (
         <div className="hl-banner">
           <span>
-            Highlighting <strong>{terms.join(", ")}</strong>
-            {" — "}{summaryHits} in summary{transcript ? `, ${transcriptHits} in transcript` : ""}
+            Highlighting <strong>{terms.join(", ")}</strong>: {summaryHits} in summary
+            {transcript ? `, ${transcriptHits} in transcript` : ""}
           </span>
-          {transcriptHits > 0 && (
-            <span className="row" style={{ gap: 6 }}>
-              <button onClick={() => jumpTo(activeHit - 1)} title="Previous transcript match">↑</button>
-              <span className="muted">{activeHit + 1}/{transcriptHits}</span>
-              <button onClick={() => jumpTo(activeHit + 1)} title="Next transcript match">↓</button>
-            </span>
-          )}
-          <button className="link-button" onClick={clearHighlights}>Clear</button>
+          <span className="row">
+            {transcriptHits > 0 && (
+              <span className="row" style={{ gap: 4 }}>
+                <span className="muted">Transcript {activeHit >= 0 && `${activeHit + 1}/${transcriptHits}`}</span>
+                <button className="ghost icon-btn" onClick={() => jumpTo(activeHit < 0 ? -1 : activeHit - 1)} aria-label="Previous transcript match"><Icon name="up" /></button>
+                <button className="ghost icon-btn" onClick={() => jumpTo(activeHit + 1)} aria-label="Next transcript match"><Icon name="chevron" /></button>
+              </span>
+            )}
+            <button className="link-button" onClick={clearHighlights}>Clear</button>
+          </span>
         </div>
       )}
 
-      <div className="card">
-        <h2 style={{ marginTop: 0 }}>{video.title ?? video.video_id}</h2>
-        <div className="row muted">
-          <span>{video.channel_name ?? "Unknown channel"}</span>
-          {video.duration ? <span>· {fmtDuration(video.duration)}</span> : null}
-          <span className={`pill ${statusPill(video.status)}`}>{video.status}</span>
-          {video.url && <a href={video.url} target="_blank" rel="noreferrer">Watch on YouTube ↗</a>}
-        </div>
-        {video.skip_reason && video.status !== "failed" && (
-          <p className="muted">Note: {video.skip_reason}</p>
-        )}
-      </div>
-
-      {video.status === "failed" && video.skip_reason && (
-        <div className="card error-banner">
-          <h3 style={{ marginTop: 0 }}>
-            {isRateLimited(video.skip_reason) ? "⛔ Failed — YouTube rate limit" : "⚠ Processing failed"}
-          </h3>
-          {isRateLimited(video.skip_reason) && (
-            <p className="muted" style={{ marginTop: 0 }}>
-              This video likely <strong>does</strong> have a transcript — the fetch was blocked by YouTube
-              rate-limiting this server's IP, not by a missing caption track. Retry once the block clears,
-              or route YouTube traffic through a different IP.
+      {failed && (
+        <section className="notice bad">
+          <h2>{limited ? "YouTube blocked this fetch" : "This video couldn’t be processed"}</h2>
+          {limited && (
+            <p className="muted" style={{ marginTop: 6 }}>
+              The video probably does have a transcript. YouTube is rate-limiting this server’s IP address, so
+              retry once the block clears, or route YouTube traffic through a different IP.
             </p>
           )}
-          <pre className="error-detail">{video.skip_reason}</pre>
-          <div className="row" style={{ marginTop: 10 }}>
-            <button onClick={retry}>Retry</button>
-            <button onClick={dismiss}>Dismiss</button>
-            {video.url && (
-              <a href={video.url} target="_blank" rel="noreferrer">Watch on YouTube ↗</a>
-            )}
+          {video.skip_reason && <pre className="error-detail">{video.skip_reason}</pre>}
+          <div className="row" style={{ marginTop: 12 }}>
+            <button onClick={() => act(api.retryVideo(id), "Queued again.")}>Retry</button>
+            <button className="ghost" onClick={() => act(api.dismissVideo(id), "Dismissed.")}>Dismiss</button>
           </div>
-          {action && <p className="muted" style={{ marginBottom: 0 }}>{action}</p>}
-        </div>
+        </section>
       )}
 
       {summary ? (
-        <div className="card">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <h3 style={{ margin: 0 }}>Summary</h3>
-            <span className="muted">{summary.model} · {fmtDate(summary.created_at)}</span>
-          </div>
+        <article className="card">
           <div className="summary-md">
             <ReactMarkdown
               remarkPlugins={[remarkGfm, remarkMath]}
@@ -161,43 +165,43 @@ export default function VideoPage() {
               {summary.summary_md}
             </ReactMarkdown>
           </div>
+          <p className="muted" style={{ marginTop: 24 }}>
+            {DETAIL[summary.detail_level]} summary{summary.model && ` by ${summary.model}`},{" "}
+            <span title={fmtDate(summary.created_at)}>{fmtAgo(summary.created_at)}</span>
+          </p>
+        </article>
+      ) : !failed && (
+        <div className="empty" style={{ marginBottom: 12 }}>
+          <strong>No summary yet</strong>
+          {waiting ? "This video is in the queue. The summary will appear here when it’s ready." : "This video hasn’t been summarized."}
         </div>
-      ) : (
-        <div className="card muted">No summary yet — it may still be queued.</div>
       )}
 
       {transcript && (
-        <div className="card">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <h3 style={{ margin: 0 }}>Transcript <span className="muted">({transcript.source})</span></h3>
-            <button onClick={() => setShowTranscript((v) => !v)}>
-              {showTranscript ? "Hide" : "Show"}
-            </button>
+        <details className="card disclosure" open={showTranscript} onToggle={(e) => setShowTranscript(e.currentTarget.open)}>
+          <summary><h2>Transcript</h2>{transcript.source && <span className="muted">{transcript.source}</span>}</summary>
+          <div className="transcript" ref={transcriptRef} tabIndex={0} role="region" aria-label="Transcript">
+            {transcriptPieces
+              ? (() => {
+                  let hit = -1;
+                  return transcriptPieces.map((p, i) => {
+                    if (!p.hit) return <span key={i}>{p.text}</span>;
+                    hit += 1;
+                    return (
+                      <mark key={i} data-hit={hit} className={hit === activeHit ? "active" : undefined}>
+                        {p.text}
+                      </mark>
+                    );
+                  });
+                })()
+              : transcript.text}
           </div>
-          {showTranscript && (
-            <div className="transcript" style={{ marginTop: 12 }} ref={transcriptRef}>
-              {transcriptPieces
-                ? (() => {
-                    let hit = -1;
-                    return transcriptPieces.map((p, i) => {
-                      if (!p.hit) return <span key={i}>{p.text}</span>;
-                      hit += 1;
-                      return (
-                        <mark key={i} data-hit={hit} className={hit === activeHit ? "active" : undefined}>
-                          {p.text}
-                        </mark>
-                      );
-                    });
-                  })()
-                : transcript.text}
-            </div>
-          )}
-        </div>
+        </details>
       )}
 
-      {(summary || transcript) && <QuizView videoId={id} initial={data.quiz} />}
+      {(summary || transcript) && <QuizView key={id} videoId={id} initial={data.quiz} />}
 
       <VideoTrace videoId={id} />
-    </>
+    </div>
   );
 }

@@ -4,13 +4,13 @@
  */
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { PageHeader, Skeleton, toast, toastError } from "../components/ui";
 import type { ClaudeHealth, LLMSettings, SettingsResponse } from "../types";
 
 export default function SettingsPage() {
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [health, setHealth] = useState<ClaudeHealth | null>(null);
   const [checking, setChecking] = useState(false);
-  const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -18,14 +18,12 @@ export default function SettingsPage() {
   }, []);
 
   async function save(patch: Partial<LLMSettings>) {
-    setMsg("");
-    setErr("");
     try {
       const r = await api.saveSettings(patch);
       setData(r);
-      setMsg(`Saved. New summaries will use ${r.effective.label}.`);
+      toast(`Saved. New summaries will use ${r.effective.label}.`);
     } catch (e) {
-      setErr((e as Error).message);
+      toastError(e);
     }
   }
 
@@ -40,8 +38,14 @@ export default function SettingsPage() {
     }
   }
 
-  if (err && !data) return <div className="card"><p className="muted">Error: {err}</p></div>;
-  if (!data) return <p className="muted">Loading…</p>;
+  if (!data) {
+    return (
+      <>
+        <PageHeader title="Settings" />
+        {err ? <div className="notice bad" role="alert">Couldn’t load settings: {err}</div> : <Skeleton rows={2} />}
+      </>
+    );
+  }
 
   const s = data.settings;
   const claude = data.options.providers.find((p) => p.id === "claude")!;
@@ -54,13 +58,12 @@ export default function SettingsPage() {
 
   return (
     <>
-      <h2>Settings</h2>
+      <PageHeader title="Settings" sub="Changes save right away and apply to the next summary." />
 
       <div className="card">
-        <h3>AI model</h3>
+        <h2>AI model</h2>
         <p className="muted">
           Used for automatic summaries of new uploads, for quizzes, and for manual summaries left on “Default”.
-          Changes apply to the next request.
         </p>
 
         <div className="settings-grid">
@@ -69,7 +72,7 @@ export default function SettingsPage() {
                   onChange={(e) => save({ llm_provider: e.target.value as LLMSettings["llm_provider"] })}>
             {data.options.providers.map((p) => (
               <option key={p.id} value={p.id} disabled={!p.available}>
-                {p.label}{p.available ? "" : " — not configured"}
+                {p.label}{p.available ? "" : " (not configured)"}
               </option>
             ))}
           </select>
@@ -78,7 +81,8 @@ export default function SettingsPage() {
             <>
               <span>Gemini models</span>
               <span className="muted">
-                Fallback chain: {data.options.gemini_models.join(" → ")} (set by GEMINI_MODEL_CHAIN)
+                {data.options.gemini_models.join(" → ")}
+                <br />Tried in this order. Set by <code>GEMINI_MODEL_CHAIN</code>.
               </span>
             </>
           )}
@@ -93,7 +97,7 @@ export default function SettingsPage() {
               </select>
 
               <label htmlFor="fallback">If Claude fails</label>
-              <label className="row" style={{ gap: 6 }}>
+              <label className="row" style={{ flexWrap: "nowrap" }}>
                 <input id="fallback" type="checkbox" checked={s.claude_fallback_to_gemini}
                        onChange={(e) => save({ claude_fallback_to_gemini: e.target.checked })} />
                 <span>Fall back to Gemini (otherwise the video waits and retries on Claude)</span>
@@ -102,18 +106,16 @@ export default function SettingsPage() {
           )}
         </div>
 
-        <p className="muted" style={{ marginBottom: 0 }}>
+        <p className="muted">
           Currently in use: <b>{data.effective.label}</b>. While YouTube transcript fetching is suspended,
           videos are summarized by Gemini straight from their URL whatever is selected here, because Claude
           can’t watch a video.
         </p>
-        {msg && <p className="muted" style={{ marginBottom: 0 }}>{msg}</p>}
-        {err && <p className="muted" style={{ marginBottom: 0, color: "var(--accent)" }}>Error: {err}</p>}
       </div>
 
       <div className="card">
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <h3>Claude runner</h3>
+        <div className="card-head">
+          <h2>Claude runner</h2>
           <button onClick={checkClaude} disabled={!data.claude_runner.url || checking}>
             {checking ? "Checking…" : "Check connection"}
           </button>
@@ -129,7 +131,7 @@ export default function SettingsPage() {
           </p>
         )}
         {health && (
-          <p className="row" style={{ marginBottom: 0 }}>
+          <p className="row" role="status" style={{ marginTop: 12 }}>
             <span className={`pill ${tone}`}>{health.reachable ? health.status : "unreachable"}</span>
             {days != null && <span className="muted">subscription token expires in {days} days</span>}
             {health.error && <span className="muted">{health.error}</span>}

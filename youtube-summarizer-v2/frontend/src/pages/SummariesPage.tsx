@@ -2,28 +2,33 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import LLMSelect from "../components/LLMSelect";
+import { ConfirmButton, Icon, PageHeader, Skeleton, toast, toastError } from "../components/ui";
+import VideoRow from "../components/VideoRow";
 import type { SettingsResponse, SummaryListItem, Video } from "../types";
-import { fmtDate, fmtDuration, isRateLimited } from "../util";
+import { DETAIL, fmtAgo, fmtDate, isRateLimited } from "../util";
 
 const RECENT = 10;
 
 export default function SummariesPage() {
-  const [items, setItems] = useState<SummaryListItem[]>([]);
+  const [items, setItems] = useState<SummaryListItem[] | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [failures, setFailures] = useState<Video[]>([]);
-  const [loading, setLoading] = useState(true);
   const [url, setUrl] = useState("");
-  const [detail, setDetail] = useState(2);
+  const [detail, setDetail] = useState("2");
   const [llm, setLlm] = useState("");   // "" = Settings default
   const [llmSettings, setLlmSettings] = useState<SettingsResponse | null>(null);
-  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const [quickQ, setQuickQ] = useState("");
   const navigate = useNavigate();
 
   // Silent refresh — keeps Recent summaries / failures live as the backend
-  // processes the queue, without flashing the "Loading…" state each time.
+  // processes the queue, without flashing the loading state each time.
   const refresh = () => {
-    api.listSummaries(RECENT).then((r) => setItems(r.summaries)).catch(() => {}).finally(() => setLoading(false));
-    api.listVideos("failed").then((r) => setFailures(r.videos)).catch(() => setFailures([]));
+    api.listSummaries(RECENT)
+      .then((r) => { setItems(r.summaries); setLoadError(""); })
+      .catch((e) => setLoadError((e as Error).message));
+    api.listVideos("failed").then((r) => setFailures(r.videos)).catch(() => {});
   };
   useEffect(() => {
     api.getSettings().then(setLlmSettings).catch(() => {});
@@ -34,152 +39,141 @@ export default function SummariesPage() {
 
   async function summarize(e: React.FormEvent) {
     e.preventDefault();
-    setMsg("");
+    setError("");
+    setBusy(true);
     try {
-      await api.summarize(url, detail, llm);
-      setMsg("Queued — it will appear here once fetched (spread out to mimic real browsing).");
+      await api.summarize(url.trim(), Number(detail), llm);
+      toast("Queued. The summary will appear here when it’s ready.");
       setUrl("");
     } catch (err) {
-      setMsg(`Error: ${(err as Error).message}`);
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function poll() {
-    setMsg("Checking channels…");
+  /** Run a retry/dismiss call, then drop the affected rows (all of them without an id). */
+  async function resolve(call: Promise<unknown>, done: string, id?: string) {
     try {
-      const r = await api.poll();
-      setMsg(`Discovery done — ${r.new} new video(s) queued.`);
+      await call;
+      setFailures((f) => (id ? f.filter((v) => v.video_id !== id) : []));
+      toast(done);
     } catch (err) {
-      setMsg(`Error: ${(err as Error).message}`);
-    }
-  }
-
-  async function retryOne(id: string) {
-    try {
-      await api.retryVideo(id);
-      setFailures((f) => f.filter((v) => v.video_id !== id));
-      setMsg("Re-queued — it'll appear under Recent summaries once processed.");
-    } catch (err) {
-      setMsg(`Error: ${(err as Error).message}`);
-    }
-  }
-
-  async function dismissOne(id: string) {
-    try {
-      await api.dismissVideo(id);
-      setFailures((f) => f.filter((v) => v.video_id !== id));
-    } catch (err) {
-      setMsg(`Error: ${(err as Error).message}`);
-    }
-  }
-
-  async function retryAll() {
-    try {
-      const r = await api.retryFailures();
-      setFailures([]);
-      setMsg(`Re-queued ${r.count} of ${r.total} failed video(s).`);
-    } catch (err) {
-      setMsg(`Error: ${(err as Error).message}`);
-    }
-  }
-
-  async function dismissAll() {
-    try {
-      const r = await api.dismissFailures();
-      setFailures([]);
-      setMsg(`Dismissed ${r.count} failure(s).`);
-    } catch (err) {
-      setMsg(`Error: ${(err as Error).message}`);
+      toastError(err);
     }
   }
 
   return (
     <>
-      <div className="card">
-        <h3>Summarize a video now</h3>
-        <form className="row" onSubmit={summarize}>
-          <input
-            style={{ flex: 1, minWidth: 240 }}
-            placeholder="https://www.youtube.com/watch?v=…"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-          <select value={detail} onChange={(e) => setDetail(Number(e.target.value))}>
-            <option value={1}>Overview</option>
-            <option value={2}>Thorough</option>
-            <option value={3}>Expert</option>
-          </select>
-          <LLMSelect value={llm} onChange={setLlm} settings={llmSettings} />
-          <button className="primary" disabled={!url}>Summarize</button>
-          <button type="button" onClick={poll}>Poll channels</button>
+      <PageHeader title="Summaries" />
+
+      <section className="card">
+        <form onSubmit={summarize}>
+          <label className="field">
+            <span className="label">Summarize a video</span>
+            <span className="row">
+              <input
+                className="grow"
+                inputMode="url"
+                placeholder="Paste a YouTube link"
+                value={url}
+                aria-invalid={!!error}
+                aria-describedby="summarize-error"
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              <button className="primary" disabled={!url.trim() || busy}>{busy ? "Adding…" : "Summarize"}</button>
+            </span>
+          </label>
+          {error && <p id="summarize-error" className="error" role="alert" style={{ marginTop: 8 }}>{error}</p>}
+          <div className="summarize-options">
+            <div className="row">
+              <span className="label" id="depth-label">Detail</span>
+              <div className="seg" role="radiogroup" aria-labelledby="depth-label">
+                {Object.entries(DETAIL).map(([k, name]) => (
+                  <label key={k}>
+                    <input type="radio" name="detail" value={k} checked={detail === k} onChange={() => setDetail(k)} />
+                    <span>{name}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <label className="row">
+              <span className="label">Model</span>
+              <LLMSelect value={llm} onChange={setLlm} settings={llmSettings} />
+            </label>
+          </div>
         </form>
-        {msg && <p className="muted" style={{ marginBottom: 0 }}>{msg}</p>}
-      </div>
+      </section>
 
       {failures.length > 0 && (
         <>
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <h3>Needs attention ({failures.length})</h3>
+          <div className="section-head">
+            <h2>Needs attention <span className="pill bad">{failures.length}</span></h2>
             <div className="row">
-              <button onClick={retryAll} title="Re-queue all failed videos">Retry all</button>
-              <button onClick={dismissAll} title="Acknowledge and hide all failures">Dismiss all</button>
+              <button onClick={() => resolve(api.retryFailures(), "Failed videos queued again.")}>Retry all</button>
+              <ConfirmButton confirm={`Dismiss all ${failures.length}?`} onConfirm={() => resolve(api.dismissFailures(), "All failures dismissed.")}>
+                Dismiss all
+              </ConfirmButton>
             </div>
           </div>
-          {failures.map((v) => (
-            <div key={v.video_id} className="card error-banner">
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <Link to={`/videos/${v.video_id}`}><strong>{v.title ?? v.video_id}</strong></Link>
-                <span className="pill bad">{isRateLimited(v.skip_reason) ? "rate-limited" : "failed"}</span>
+          <section className="card">
+            {failures.map((v) => (
+              <div key={v.video_id} className="failure">
+                <div>
+                  <Link to={`/videos/${v.video_id}`}>{v.title ?? v.video_id}</Link>
+                  <span className="pill bad">{isRateLimited(v.skip_reason) ? "Rate-limited" : "Failed"}</span>
+                  <div className="muted meta">
+                    <span>{v.channel_name ?? "Unknown channel"}</span>
+                    {v.updated_at && <span title={fmtDate(v.updated_at)}>{fmtAgo(v.updated_at)}</span>}
+                  </div>
+                  {v.skip_reason && <p className="reason">{v.skip_reason.replace(/\[rate-limited\]\s*/i, "")}</p>}
+                </div>
+                <div className="row">
+                  <button onClick={() => resolve(api.retryVideo(v.video_id), "Queued again.", v.video_id)}>Retry</button>
+                  <button className="ghost" onClick={() => resolve(api.dismissVideo(v.video_id), "Dismissed.", v.video_id)}>Dismiss</button>
+                </div>
               </div>
-              <div className="muted" style={{ marginTop: 2 }}>
-                {v.channel_name ?? "Unknown channel"}{v.updated_at ? ` · ${fmtDate(v.updated_at)}` : ""}
-              </div>
-              {v.skip_reason && <pre className="error-detail">{v.skip_reason}</pre>}
-              <div className="row" style={{ marginTop: 10 }}>
-                <button onClick={() => retryOne(v.video_id)}>Retry</button>
-                <button onClick={() => dismissOne(v.video_id)}>Dismiss</button>
-              </div>
-            </div>
-          ))}
+            ))}
+          </section>
         </>
       )}
 
-      <div className="row" style={{ justifyContent: "space-between", marginTop: 8 }}>
-        <h3 style={{ margin: 0 }}>Recent summaries</h3>
-        <Link to="/library">Browse & filter all in Library →</Link>
+      <div className="section-head">
+        <h2>Recent</h2>
+        <Link to="/library">Browse the library</Link>
       </div>
       <form
-        className="row"
-        style={{ margin: "10px 0 14px" }}
+        className="search"
+        role="search"
         onSubmit={(e) => {
           e.preventDefault();
           navigate(quickQ.trim() ? `/library?q=${encodeURIComponent(quickQ.trim())}` : "/library");
         }}
       >
+        <Icon name="search" />
         <input
           type="search"
-          style={{ flex: 1 }}
-          placeholder="Search all summaries & transcripts…"
+          placeholder="Search all summaries and transcripts"
+          aria-label="Search all summaries and transcripts"
           value={quickQ}
           onChange={(e) => setQuickQ(e.target.value)}
         />
-        <button>Search</button>
       </form>
-      {loading && <p className="muted">Loading…</p>}
-      {!loading && items.length === 0 && (
-        <div className="empty">No summaries yet. Add channels or summarize a URL above.</div>
+
+      {loadError && <div className="notice bad" role="alert">Couldn’t load summaries: {loadError}</div>}
+      {!items && !loadError && <Skeleton />}
+      {items?.length === 0 && (
+        <div className="empty">
+          <strong>No summaries yet</strong>
+          Paste a link above, or <Link to="/channels">add a channel</Link> to summarize its new uploads.
+        </div>
       )}
-      {items.map((s) => (
-        <Link key={s.id} to={`/videos/${s.video_id}`} className="card" style={{ display: "block" }}>
-          <h3 style={{ marginBottom: 4 }}>{s.title ?? s.video_id}</h3>
-          <div className="muted">
-            {s.channel_name ?? "Unknown channel"}
-            {s.duration ? ` · ${fmtDuration(s.duration)}` : ""} · {fmtDate(s.created_at)}
-          </div>
-        </Link>
+      {items?.map((s) => (
+        <VideoRow key={s.id} item={s} to={`/videos/${s.video_id}`} state={{ from: "/" }}
+                  meta={<span>{DETAIL[s.detail_level]}</span>} />
       ))}
-      {items.length >= RECENT && (
-        <p style={{ textAlign: "center" }}><Link to="/library">See all summaries →</Link></p>
+      {items && items.length >= RECENT && (
+        <p className="load-more"><Link to="/library">See all summaries</Link></p>
       )}
     </>
   );

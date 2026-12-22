@@ -72,3 +72,6 @@ export function fmtAgo(epoch?: number | null, now = Math.floor(Date.now() / 1000
   if (d < 30 * 86400) return `${Math.floor(d / 86400)}d ago`;
   return fmtDay(epoch);
 }
+
+/** Summary depth names, keyed by the backend's detail_level. */
+export const DETAIL: Record<string, string> = { "1": "Overview", "2": "Thorough", "3": "Expert" };

@@ -35,7 +35,7 @@ export function cleanSnippet(s: string): string {
     .replace(/^\s*>\s?/gm, "")                        // blockquotes
     .replace(/\*\*|__|`+|\$\$?|\|/g, "")              // emphasis, code, math, tables
     .replace(/(^|\s)[*_](\S)/g, "$1$2")               // leading single * / _
-    .replace(/(\S)[*_](?=\s|$)/g, "$1")               // trailing single * / _
+    .replace(/(\S)[*_](?=[\s.,;:!?)]|$)/g, "$1")               // trailing single * / _
     .replace(/\s+/g, " ")
     .trim();
 }

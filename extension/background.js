@@ -3,7 +3,7 @@ importScripts('common.js');
 const VIDEO_LINKS = ['*://*.youtube.com/watch*', '*://*.youtube.com/shorts/*', '*://youtu.be/*'];
 const CHANNEL_LINKS = ['*://*.youtube.com/@*', '*://*.youtube.com/channel/*',
                        '*://*.youtube.com/c/*', '*://*.youtube.com/user/*'];
-const DEPTHS = { 1: 'Concise', 2: 'Standard', 3: 'Deep dive' };
+const DEPTHS = { 1: 'Overview', 2: 'Thorough', 3: 'Expert' };
 
 chrome.runtime.onInstalled.addListener(() => {
     // Toolbar icon is active only on YouTube (Chrome greys it out elsewhere).

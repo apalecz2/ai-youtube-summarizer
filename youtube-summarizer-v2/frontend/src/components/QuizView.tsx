@@ -13,10 +13,10 @@ export default function QuizView({ videoId, initial }: { videoId: string; initia
   async function generate() {
     setBusy(true);
     setError("");
-    setSubmitted(false);
-    setAnswers({});
     try {
       setQuiz(await api.makeQuiz(videoId, 5));
+      setSubmitted(false);
+      setAnswers({});
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -24,71 +24,64 @@ export default function QuizView({ videoId, initial }: { videoId: string; initia
     }
   }
 
-  if (!quiz) {
-    return (
-      <div className="card">
-        <h3>Quiz</h3>
-        <p className="muted">Test your understanding with a quick multiple-choice quiz.</p>
-        <button className="primary" onClick={generate} disabled={busy}>
-          {busy ? "Generating…" : "Generate quiz"}
-        </button>
-        {error && <p className="error">{error}</p>}
-      </div>
-    );
-  }
-
-  const score = quiz.questions.reduce(
-    (n, q, i) => n + (answers[i] === q.correct_index ? 1 : 0), 0,
-  );
+  const score = quiz?.questions.reduce((n, q, i) => n + (answers[i] === q.correct_index ? 1 : 0), 0);
+  const answered = Object.keys(answers).length;
 
   return (
-    <div className="card">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h3 style={{ margin: 0 }}>Quiz</h3>
-        <button onClick={generate} disabled={busy}>{busy ? "…" : "New quiz"}</button>
-      </div>
-
-      {quiz.questions.map((q, qi) => (
-        <div key={qi} style={{ marginTop: 16 }}>
-          <strong>{qi + 1}. {q.question}</strong>
-          {q.options.map((opt, oi) => {
-            const chosen = answers[qi] === oi;
-            let cls = "quiz-option";
-            if (submitted) {
-              if (oi === q.correct_index) cls += " correct";
-              else if (chosen) cls += " wrong";
-            }
-            return (
-              <button
-                key={oi}
-                className={cls}
-                style={chosen && !submitted ? { borderColor: "var(--accent-2)" } : undefined}
-                disabled={submitted}
-                onClick={() => setAnswers({ ...answers, [qi]: oi })}
-              >
-                {String.fromCharCode(65 + oi)}. {opt}
-              </button>
-            );
-          })}
-          {submitted && q.explanation && (
-            <p className="muted" style={{ marginTop: 4 }}>{q.explanation}</p>
-          )}
+    <section className="card">
+      <div className="row between">
+        <div>
+          <h2>Quiz</h2>
+          {!quiz && <p className="muted">Check what you remember with five multiple-choice questions.</p>}
         </div>
-      ))}
-
-      <div style={{ marginTop: 18 }}>
-        {!submitted ? (
-          <button
-            className="primary"
-            disabled={Object.keys(answers).length < quiz.questions.length}
-            onClick={() => setSubmitted(true)}
-          >
-            Submit answers
-          </button>
-        ) : (
-          <strong>Score: {score} / {quiz.questions.length}</strong>
-        )}
+        <button onClick={generate} disabled={busy}>
+          {busy ? "Generating…" : quiz ? "New quiz" : "Generate quiz"}
+        </button>
       </div>
-    </div>
+      {error && <p className="error" role="alert">{error}</p>}
+
+      {quiz && (
+        <>
+          {quiz.questions.map((q, qi) => (
+            <div key={qi} className="question">
+              <h3>{qi + 1}. {q.question}</h3>
+              {q.options.map((opt, oi) => {
+                const chosen = answers[qi] === oi;
+                const correct = submitted && oi === q.correct_index;
+                const wrong = submitted && chosen && !correct;
+                return (
+                  <button
+                    key={oi}
+                    className={`quiz-option${correct ? " correct" : wrong ? " wrong" : ""}`}
+                    aria-pressed={chosen}
+                    disabled={submitted}
+                    onClick={() => setAnswers({ ...answers, [qi]: oi })}
+                  >
+                    <span className="letter">{String.fromCharCode(65 + oi)}</span>
+                    {opt}
+                    {correct && <span className="mark">{chosen ? "Correct" : "Correct answer"}</span>}
+                    {wrong && <span className="mark">Your answer</span>}
+                  </button>
+                );
+              })}
+              {submitted && q.explanation && <p className="muted" style={{ marginTop: 8 }}>{q.explanation}</p>}
+            </div>
+          ))}
+
+          <div className="row quiz-foot" role="status">
+            {submitted ? (
+              <strong>You got {score} of {quiz.questions.length} right.</strong>
+            ) : (
+              <>
+                <button className="primary" disabled={answered < quiz.questions.length} onClick={() => setSubmitted(true)}>
+                  Check answers
+                </button>
+                <span className="muted">{answered} of {quiz.questions.length} answered</span>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

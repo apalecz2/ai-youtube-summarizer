@@ -14,7 +14,7 @@ export default function EventList({ events, linkVideos = true }: { events: AppEv
   return (
     <div className="events">
       {events.map((e) => (
-        <div key={e.id} className={`event ${e.level}`}>
+        <div key={e.id} className={`event ev-${e.level}`}>
           <span className="ev-time">{fmtTime(e.ts)}</span>
           <span className="ev-src">{e.source}</span>
           <span className="ev-msg">

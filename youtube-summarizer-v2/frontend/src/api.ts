@@ -22,6 +22,8 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
+    // Session expired mid-use: App listens for this and shows the login screen.
+    if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("unauthorized"));
     let detail = res.statusText;
     try {
       const body = await res.json();

@@ -54,7 +54,7 @@ So I rewrote it. **v2** (in [`youtube-summarizer-v2/`](youtube-summarizer-v2)) i
 - **Video page:** the summary, the full transcript (with search matches highlighted and jump-to-match) and a link to the video
 - **Quizzes:** generate a multiple-choice quiz on any video to test what I actually remember
 - **Summarize now:** paste any YouTube URL and it jumps to the front of the queue
-- **Status bar:** what's queued, what's coming up next and whether fetching is paused, with options to remove queued videos or start a cooldown
+- **Status menu:** in the header on every page, it shows what's queued, what's coming up next and whether fetching is paused, with options to scan channels now, remove queued videos or pause fetching
 - **System page:** health checks, Gemini usage for the day, the job queue, an event log, a per-video trace of everything that happened to it, and a one-click fix for stuck jobs
 - Failed videos show up under "Needs attention", where I can retry or dismiss them
 

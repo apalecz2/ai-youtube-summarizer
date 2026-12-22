@@ -12,7 +12,7 @@ export default function LLMSelect({ value, onChange, settings }: {
 }) {
   const claudeOk = settings?.options.providers.find((p) => p.id === "claude")?.available ?? false;
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} title="Which AI summarizes this video">
+    <select value={value} onChange={(e) => onChange(e.target.value)} title="Which AI summarizes this video" aria-label="Model">
       <option value="">Default{settings ? ` (${settings.effective.label})` : ""}</option>
       <option value="gemini">Gemini</option>
       {claudeOk && settings!.options.claude_models.map((m) => (
