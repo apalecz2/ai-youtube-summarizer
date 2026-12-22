@@ -38,10 +38,12 @@ def summarize_now(url: str = Form(...), detail: int = Form(2), llm: str = Form("
     repos.upsert_video(video_id=video_id, url=url, status="queued")
     events.log("info", "api", f"manual summarize requested (detail {detail}"
                + (f", {picked.label}" if picked else "") + ")", video_id=video_id)
-    if not repos.has_pending_job(video_id):
+    spec = picked.spec if picked else None
+    if not repos.expedite_pending_job(video_id, priority=_MANUAL_PRIORITY, detail_level=detail, llm=spec) \
+            and not repos.has_pending_job(video_id):  # a running job is left alone
         repos.enqueue_job(video_id=video_id, scheduled_at=int(time.time()),
-                          priority=_MANUAL_PRIORITY, detail_level=detail, send_email=True,
-                          llm=picked.spec if picked else None)
+                          priority=_MANUAL_PRIORITY, detail_level=detail, send_email=True, llm=spec)
+    worker.nudge()
     return {"status": "queued", "video_id": video_id, "detail": detail,
             "llm": picked.spec if picked else None, "backoff": gate.status()}
 
@@ -64,6 +66,7 @@ def retry_video(video_id: str):
     if not repos.get_video(video_id):
         raise HTTPException(status_code=404, detail="Video not found")
     enqueued = _requeue(video_id, priority=_MANUAL_PRIORITY)
+    worker.nudge()
     return {"status": "queued", "video_id": video_id, "enqueued": enqueued}
 
 

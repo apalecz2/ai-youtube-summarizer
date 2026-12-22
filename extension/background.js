@@ -1,219 +1,189 @@
+importScripts('common.js');
+
+const VIDEO_LINKS = ['*://*.youtube.com/watch*', '*://*.youtube.com/shorts/*', '*://youtu.be/*'];
+const CHANNEL_LINKS = ['*://*.youtube.com/@*', '*://*.youtube.com/channel/*',
+                       '*://*.youtube.com/c/*', '*://*.youtube.com/user/*'];
+const DEPTHS = { 1: 'Concise', 2: 'Standard', 3: 'Deep dive' };
+
 chrome.runtime.onInstalled.addListener(() => {
-    chrome.contextMenus.create({
-        id: "summarizeParent",
-        title: "Summarize Video + Email",
-        contexts: ["link"]
+    // Toolbar icon is active only on YouTube (Chrome greys it out elsewhere).
+    chrome.action.disable();
+    chrome.declarativeContent.onPageChanged.removeRules(undefined, () => {
+        chrome.declarativeContent.onPageChanged.addRules([{
+            conditions: [new chrome.declarativeContent.PageStateMatcher({ pageUrl: { hostSuffix: 'youtube.com' } })],
+            actions: [new chrome.declarativeContent.ShowAction()],
+        }]);
     });
-    chrome.contextMenus.create({
-        id: "summarize-depth-1",
-        parentId: "summarizeParent",
-        title: "1 - Concise",
-        contexts: ["link"]
-    });
-    chrome.contextMenus.create({
-        id: "summarize-depth-2",
-        parentId: "summarizeParent",
-        title: "2 - Standard",
-        contexts: ["link"]
-    });
-    chrome.contextMenus.create({
-        id: "summarize-depth-3",
-        parentId: "summarizeParent",
-        title: "3 - Deep Dive",
-        contexts: ["link"]
-    });
-    chrome.contextMenus.create({
-        id: "addChannelMenu",
-        title: "Add Channel to Summarizer",
-        contexts: ["link"]
-    });
-    // Right-click the extension's toolbar icon to reach the management page
-    // from anywhere, without first opening the popup.
-    chrome.contextMenus.create({
-        id: "manageChannels",
-        title: "Manage Channels",
-        contexts: ["action"]
-    });
+    buildMenus();
+});
+chrome.runtime.onStartup.addListener(buildMenus);
+chrome.storage.onChanged.addListener((changes) => {
+    if (changes.apiUrl || changes.apiKey || changes.llm) buildMenus();
 });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId.toString().startsWith("summarize-depth-")) {
-        const detailStr = info.menuItemId.split("-").pop();
-        const detail = parseInt(detailStr, 10) || 2;
-        const linkUrl = info.linkUrl;
-        if (linkUrl && linkUrl.includes("youtube.com")) {
-            sendSummarizeRequest(linkUrl, detail, (result) => {
-                if (result.success) {
-                    console.log("Summarize request successful for", linkUrl);
-                } else {
-                    console.error("Summarize request failed for", linkUrl, result.error);
-                }
-            });
+// ── API ───────────────────────────────────────────────────────
+
+async function apiCall(path, method = 'GET', formDataObj = null) {
+    const { apiUrl, apiKey } = await chrome.storage.local.get(['apiUrl', 'apiKey']);
+    const base = normalizeServerUrl(apiUrl);
+    if (!base) return { success: false, error: 'Server URL not set. Open the extension settings.' };
+
+    // Key is optional: with AUTH_DISABLED=true on a Tailscale-only server none is needed.
+    const options = { method, headers: apiKey ? { 'x-api-key': apiKey } : {}, signal: AbortSignal.timeout(15000) };
+    if (formDataObj) {
+        options.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+        options.body = new URLSearchParams(formDataObj).toString();
+    }
+    try {
+        const res = await fetch(`${base}/api${path}`, options);
+        if (!res.ok) {
+            if (res.status === 401) return { success: false, status: 401,
+                error: apiKey ? 'API key rejected by the server.' : 'Server requires an API key. Add it in settings.' };
+            const text = await res.text();
+            let detail = text;
+            try { detail = JSON.parse(text).detail || text; } catch {}
+            return { success: false, status: res.status, error: `Server error ${res.status}: ${detail}` };
         }
-    } else if (info.menuItemId === "manageChannels") {
+        return { success: true, data: await res.json() };
+    } catch (e) {
+        const why = e.name === 'TimeoutError' ? 'timed out' : 'unreachable';
+        return { success: false, error: `Server ${why}. Is Tailscale connected?` };
+    }
+}
+
+function summarize(url, detail, llm) {
+    const canonical = canonicalVideoUrl(url);
+    if (!canonical) return Promise.resolve({ success: false, error: 'Not a YouTube video link.' });
+    return apiCall('/summarize', 'POST', { url: canonical, detail: detail || 2, llm: llm || '' });
+}
+
+// ── Right-click menus ─────────────────────────────────────────
+
+// The model submenu mirrors the server's options; the choice is shared with the popup.
+// Rebuilds are chained: two overlapping removeAll/create runs would collide on ids.
+let menuBuild = Promise.resolve();
+function buildMenus() {
+    menuBuild = menuBuild.then(doBuildMenus, doBuildMenus);
+    return menuBuild;
+}
+
+async function doBuildMenus() {
+    const [{ llm = '' }, settings] = await Promise.all([chrome.storage.local.get('llm'), apiCall('/settings')]);
+    const models = modelOptions(settings.success ? settings.data : null);
+    const current = models.find((m) => m.spec === llm) || models[0];
+
+    await chrome.contextMenus.removeAll();
+    const link = { contexts: ['link'], targetUrlPatterns: VIDEO_LINKS };
+    chrome.contextMenus.create({ id: 'summarize', title: `Summarize with ${current.short}`, ...link });
+    for (const [d, name] of Object.entries(DEPTHS)) {
+        chrome.contextMenus.create({ id: `depth:${d}`, parentId: 'summarize', title: name, ...link });
+    }
+    chrome.contextMenus.create({ id: 'sep', parentId: 'summarize', type: 'separator', ...link });
+    chrome.contextMenus.create({ id: 'models', parentId: 'summarize', title: 'Model', ...link });
+    for (const m of models) {
+        chrome.contextMenus.create({ id: `llm:${m.spec}`, parentId: 'models', type: 'radio',
+                                     checked: m === current, title: m.label, ...link });
+    }
+    chrome.contextMenus.create({ id: 'addChannel', title: 'Add channel to Summarizer',
+                                 contexts: ['link'], targetUrlPatterns: CHANNEL_LINKS });
+    chrome.contextMenus.create({ id: 'openApp', title: 'Open Summarizer app', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'manageChannels', title: 'Manage channels', contexts: ['action'] });
+}
+
+// Same choices as the web app's LLMSelect. `short` is for the menu title.
+function modelOptions(s) {
+    const def = s ? s.effective.label : 'server setting';
+    const out = [{ spec: '', label: `Default (${def})`, short: def }];
+    out.push({ spec: 'gemini', label: 'Gemini', short: 'Gemini' });
+    const claudeOk = s && s.options.providers.some((p) => p.id === 'claude' && p.available);
+    for (const m of claudeOk ? s.options.claude_models : []) {
+        out.push({ spec: `claude:${m}`, label: `Claude · ${m}`, short: `Claude ${m}` });
+    }
+    return out;
+}
+
+// Toolbar badge is the only feedback a context-menu click can give without a page.
+function flashBadge(ok, message) {
+    chrome.action.setBadgeBackgroundColor({ color: ok ? '#3fbf6f' : '#ff4d4f' });
+    chrome.action.setBadgeText({ text: ok ? '✓' : '!' });
+    chrome.action.setTitle({ title: message });
+    setTimeout(() => {
+        chrome.action.setBadgeText({ text: '' });
+        chrome.action.setTitle({ title: 'Summarize this video' });
+    }, ok ? 4000 : 10000);
+}
+
+chrome.contextMenus.onClicked.addListener(async (info) => {
+    const id = String(info.menuItemId);
+    if (id.startsWith('depth:')) {
+        const { llm = '' } = await chrome.storage.local.get('llm');
+        const r = await summarize(info.linkUrl, parseInt(id.slice(6), 10), llm);
+        flashBadge(r.success, r.success ? 'Queued for summary' : r.error);
+    } else if (id.startsWith('llm:')) {
+        chrome.storage.local.set({ llm: id.slice(4) });
+    } else if (id === 'addChannel') {
+        const r = await addChannel(info.linkUrl);
+        flashBadge(r.success, r.success ? 'Channel added' : r.error);
+    } else if (id === 'manageChannels') {
         chrome.tabs.create({ url: chrome.runtime.getURL('channels.html') });
-    } else if (info.menuItemId === "addChannelMenu") {
-        const linkUrl = info.linkUrl;
-        if (linkUrl && linkUrl.includes("youtube.com")) {
-            resolveChannelId(linkUrl).then(channelId => {
-                if (channelId) {
-                    apiCall('/channels', 'POST', { channel_id: channelId }).then(result => {
-                        if (result.success) console.log("Successfully added channel", channelId);
-                        else console.error("Failed to add channel", channelId, result.error);
-                    });
-                } else {
-                    console.error("Could not resolve tracking ID for channel link:", linkUrl);
-                }
-            });
-        }
+    } else if (id === 'openApp') {
+        const { apiUrl } = await chrome.storage.local.get('apiUrl');
+        if (apiUrl) chrome.tabs.create({ url: normalizeServerUrl(apiUrl) });
+        else chrome.runtime.openOptionsPage();
     }
 });
 
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action === 'summarize') {
-        sendSummarizeRequest(request.url, request.detail, sendResponse);
-        return true;
-    } else if (request.action === 'getChannels') {
-        apiCall('/channels', 'GET', null).then(sendResponse);
-        return true;
-    } else if (request.action === 'removeChannel') {
-        apiCall(`/channels/${request.channelId}`, 'DELETE', null).then(sendResponse);
-        return true;
-    } else if (request.action === 'addChannelFromUrlOrId') {
-        resolveChannelId(request.urlOrId).then(channelId => {
-            if (channelId) {
-                apiCall('/channels', 'POST', { channel_id: channelId }).then(sendResponse);
-            } else {
-                sendResponse({ success: false, error: "Could not resolve a valid YouTube Channel ID from the input."});
-            }
-        });
-        return true;
-    } else if (request.action === 'getFilters') {
-        apiCall(`/channels/${request.channelId}/filters`, 'GET', null).then(sendResponse);
-        return true;
-    } else if (request.action === 'addFilter') {
-        apiCall(`/channels/${request.channelId}/filters`, 'POST', {
+// ── Messages from extension pages ─────────────────────────────
+
+chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+    const handlers = {
+        summarize: () => summarize(request.url, request.detail, request.llm),
+        getSettings: () => apiCall('/settings'),
+        rebuildMenus: () => buildMenus().then(() => ({ success: true })),
+        getChannels: () => apiCall('/channels'),
+        removeChannel: () => apiCall(`/channels/${encodeURIComponent(request.channelId)}`, 'DELETE'),
+        addChannelFromUrlOrId: () => addChannel(request.urlOrId),
+        getFilters: () => apiCall(`/channels/${encodeURIComponent(request.channelId)}/filters`),
+        addFilter: () => apiCall(`/channels/${encodeURIComponent(request.channelId)}/filters`, 'POST', {
             value: request.value,
             field: request.field || 'title',
             match_type: request.matchType || 'contains',
             action: request.filterAction || 'include',
-        }).then(sendResponse);
-        return true;
-    } else if (request.action === 'removeFilter') {
-        apiCall(`/channels/filters/${request.filterId}`, 'DELETE', null).then(sendResponse);
-        return true;
-    }
+        }),
+        removeFilter: () => apiCall(`/channels/filters/${request.filterId}`, 'DELETE'),
+    };
+    const handler = handlers[request.action];
+    if (!handler) return false;
+    handler().then(sendResponse);
+    return true;
 });
 
+async function addChannel(urlOrId) {
+    const channelId = await resolveChannelId(urlOrId);
+    if (!channelId) return { success: false, error: 'Could not find a YouTube channel ID for that input.' };
+    return apiCall('/channels', 'POST', { channel_id: channelId });
+}
+
 async function resolveChannelId(input) {
-    if (input.startsWith('UC') && input.length >= 20) {
-        return input; // It's already an ID
-    }
-    
-    // Explicit channel ID match in URL
+    input = (input || '').trim();
+    if (/^UC[\w-]{20,}$/.test(input)) return input;
+
     const match = input.match(/\/channel\/(UC[\w-]+)/);
     if (match) return match[1];
 
-    // Otherwise, we fetch the page to extract it (works for /@handles and custom urls)
-    try {
-        let fetchUrl = input;
-        if (!input.includes('youtube.com')) {
-            // They just typed a handle e.g. "@username"
-            if (input.startsWith('@')) fetchUrl = `https://www.youtube.com/${input}`;
-            else return null; 
-        }
-
-        const res = await fetch(fetchUrl);
-        const text = await res.text();
-        
-        // Strategy 1: Look for og:url
-        const ogUrlMatch = text.match(/<meta property="og:url" content="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]+)">/);
-        if (ogUrlMatch) return ogUrlMatch[1];
-        
-        // Strategy 2: Look for itemprop channelId or identifier
-        const itemPropMatch = text.match(/<meta itemprop="channelId" content="(UC[\w-]+)">/);
-        if (itemPropMatch) return itemPropMatch[2] || itemPropMatch[1];
-        
-        const identifierMatch = text.match(/<meta itemprop="identifier" content="(UC[\w-]+)">/);
-        if (identifierMatch) return identifierMatch[2] || identifierMatch[1];
-    } catch (e) {
-        console.error("Error resolving channel ID", e);
+    // Fetch the page to extract it (works for /@handles and custom urls)
+    let fetchUrl = input;
+    if (!input.includes('youtube.com')) {
+        if (!input.startsWith('@')) return null;
+        fetchUrl = `https://www.youtube.com/${input}`;
     }
-    return null;
-}
-
-// Generic API call wrapper to reuse logic
-async function apiCall(path, method, formDataObj) {
-    return new Promise((resolve) => {
-        chrome.storage.local.get(['apiUrl', 'apiKey'], async (settings) => {
-            if (!settings.apiUrl || !settings.apiKey) {
-                resolve({ success: false, error: 'API URL or API Key not configured.' });
-                return;
-            }
-
-            const endpoint = new URL(path, settings.apiUrl).href;
-            const options = {
-                method: method,
-                headers: {
-                    'x-api-key': settings.apiKey
-                }
-            };
-
-            if (formDataObj) {
-                const formData = new URLSearchParams();
-                for (const key in formDataObj) formData.append(key, formDataObj[key]);
-                options.headers['Content-Type'] = 'application/x-www-form-urlencoded';
-                options.body = formData.toString();
-            }
-
-            try {
-                const response = await fetch(endpoint, options);
-                if (!response.ok) {
-                    const text = await response.text();
-                    resolve({ success: false, error: `Server error ${response.status}: ${text}` });
-                    return;
-                }
-                const data = await response.json();
-                resolve({ success: true, data: data });
-            } catch (error) {
-                resolve({ success: false, error: error.message });
-            }
-        });
-    });
-}
-
-function sendSummarizeRequest(url, detail, callback) {
-    chrome.storage.local.get(['apiUrl', 'apiKey'], async (settings) => {
-        if (!settings.apiUrl || !settings.apiKey) {
-            callback({ success: false, error: 'API URL or API Key not configured in extension options.' });
-            return;
-        }
-
-        const endpoint = new URL('/summarize', settings.apiUrl).href;
-        const formData = new URLSearchParams();
-        formData.append('url', url);
-        formData.append('detail', detail);
-
-        try {
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'x-api-key': settings.apiKey
-                },
-                body: formData.toString()
-            });
-
-            if (!response.ok) {
-                const text = await response.text();
-                callback({ success: false, error: `Server error ${response.status}: ${text}` });
-                return;
-            }
-
-            const data = await response.json();
-            callback({ success: true, data: data });
-        } catch (error) {
-            callback({ success: false, error: error.message });
-        }
-    });
+    try {
+        const text = await (await fetch(fetchUrl)).text();
+        const m = text.match(/<meta property="og:url" content="https:\/\/www\.youtube\.com\/channel\/(UC[\w-]+)">/)
+            || text.match(/<meta itemprop="(?:channelId|identifier)" content="(UC[\w-]+)">/);
+        return m ? m[1] : null;
+    } catch (e) {
+        console.error('Error resolving channel ID', e);
+        return null;
+    }
 }

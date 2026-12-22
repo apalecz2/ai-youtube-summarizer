@@ -1,21 +1,41 @@
-document.addEventListener('DOMContentLoaded', () => {
-    // Load existing settings
-    chrome.storage.local.get(['apiUrl', 'apiKey'], (result) => {
-        if (result.apiUrl) document.getElementById('apiUrl').value = result.apiUrl;
-        if (result.apiKey) document.getElementById('apiKey').value = result.apiKey;
-    });
+const $ = (id) => document.getElementById(id);
 
-    // Save settings
-    document.getElementById('saveBtn').addEventListener('click', () => {
-        const apiUrl = document.getElementById('apiUrl').value.trim();
-        const apiKey = document.getElementById('apiKey').value.trim();
+function showResult(ok, title, detail) {
+    $('result').hidden = false;
+    $('resultDot').className = 'dot ' + (ok ? 'ok' : 'bad');
+    $('resultTitle').textContent = title;
+    $('resultDetail').textContent = detail;
+}
 
-        chrome.storage.local.set({ apiUrl, apiKey }, () => {
-            const status = document.getElementById('status');
-            status.textContent = 'Settings saved.';
-            setTimeout(() => {
-                status.textContent = '';
-            }, 2000);
-        });
+async function testConnection() {
+    const r = await chrome.runtime.sendMessage({ action: 'getSettings' });
+    if (r.success) showResult(true, 'Connected', `New summaries use ${r.data.effective.label}.`);
+    else showResult(false, 'Could not connect', r.error);
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+    const { apiUrl, apiKey } = await chrome.storage.local.get(['apiUrl', 'apiKey']);
+    if (apiUrl) $('apiUrl').value = apiUrl;
+    if (apiKey) $('apiKey').value = apiKey;
+    if (apiUrl) testConnection();
+
+    $('toggleKey').onclick = () => {
+        const shown = $('apiKey').type === 'text';
+        $('apiKey').type = shown ? 'password' : 'text';
+        $('toggleKey').textContent = shown ? 'Show' : 'Hide';
+    };
+    $('channelsBtn').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('channels.html') });
+
+    $('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const url = normalizeServerUrl($('apiUrl').value);
+        $('apiUrl').value = url;
+        $('saveBtn').disabled = true;
+        await chrome.storage.local.set({ apiUrl: url, apiKey: $('apiKey').value.trim() });
+        $('status').textContent = 'Saved';
+        $('status').className = 'status ok';
+        await testConnection();
+        $('saveBtn').disabled = false;
+        setTimeout(() => { $('status').textContent = ''; }, 2000);
     });
 });

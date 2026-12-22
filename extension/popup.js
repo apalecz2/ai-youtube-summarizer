@@ -1,83 +1,101 @@
-let currentUrl = '';
-let channelPageUrl = '';
+const $ = (id) => document.getElementById(id);
+const send = (msg) => chrome.runtime.sendMessage(msg);
 
-// Matches YouTube channel pages: /@handle, /channel/UC..., /c/name, /user/name.
-// Excludes /watch and other non-channel paths.
-function isYouTubeChannelPage(url) {
-    return /youtube\.com\/(@[\w.-]+|channel\/UC[\w-]+|c\/[\w-]+|user\/[\w-]+)/.test(url);
+function setStatus(el, text, kind) {
+    el.textContent = text;
+    el.className = 'status ' + (kind || '');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    // Get the active tab's URL
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        const tabUrl = (tabs[0] && tabs[0].url) || '';
+function setConnection(kind, text, title) {
+    $('connDot').className = 'dot ' + kind;
+    $('connText').textContent = text;
+    $('conn').title = title || 'Connection to your server';
+}
 
-        if (tabUrl.includes('youtube.com/watch')) {
-            currentUrl = tabUrl;
-            document.getElementById('urlDisplay').textContent = currentUrl;
-        } else {
-            document.getElementById('urlDisplay').textContent = 'Not a YouTube video page.';
-            document.getElementById('summarizeBtn').disabled = true;
+document.addEventListener('DOMContentLoaded', async () => {
+    $('settingsBtn').onclick = $('setupBtn').onclick = () => chrome.runtime.openOptionsPage();
+    $('channelsBtn').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('channels.html') });
+
+    const stored = await chrome.storage.local.get(['apiUrl', 'llm', 'detail']);
+    const base = normalizeServerUrl(stored.apiUrl);
+    $('openAppBtn').onclick = () => base ? chrome.tabs.create({ url: base }) : chrome.runtime.openOptionsPage();
+    if (!base) {
+        $('setup').hidden = false;
+        $('main').hidden = true;
+        setConnection('bad', 'Not set up');
+        return;
+    }
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const videoUrl = canonicalVideoUrl(tab?.url || '');
+    if (videoUrl) {
+        const id = new URL(videoUrl).searchParams.get('v');
+        $('thumb').src = `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+        $('videoTitle').textContent = (tab.title || videoUrl).replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, '');
+        $('video').hidden = false;
+        $('videoControls').hidden = false;
+    } else {
+        $('noVideo').hidden = false;
+    }
+    if (isYouTubeChannelPage(tab?.url || '')) $('addChannelSection').hidden = false;
+
+    if (stored.detail) {
+        const radio = document.querySelector(`input[name=depth][value="${stored.detail}"]`);
+        if (radio) radio.checked = true;
+    }
+    document.querySelectorAll('input[name=depth]').forEach((r) =>
+        r.addEventListener('change', () => chrome.storage.local.set({ detail: parseInt(r.value, 10) })));
+
+    // Model list + connection check in one call.
+    const settings = await send({ action: 'getSettings' });
+    if (settings.success) {
+        const s = settings.data;
+        setConnection('ok', 'Connected', base);
+        const select = $('model');
+        select.options[0].textContent = `Default (${s.effective.label})`;
+        select.add(new Option('Gemini', 'gemini'));
+        if (s.options.providers.some((p) => p.id === 'claude' && p.available)) {
+            for (const m of s.options.claude_models) select.add(new Option(`Claude · ${m}`, `claude:${m}`));
         }
+        // A saved choice the server no longer offers falls back to Default.
+        select.value = [...select.options].some((o) => o.value === stored.llm) ? stored.llm : '';
+        select.onchange = () => chrome.storage.local.set({ llm: select.value });
+        send({ action: 'rebuildMenus' });   // keep the right-click menu's model list current
+    } else {
+        setConnection('bad', settings.status === 401 ? 'Auth needed' : 'Offline', settings.error);
+        setStatus($('status'), settings.error, 'err');
+    }
 
-        // Show the "Add This Channel" button when on a YouTube channel page
-        // (e.g. /@handle, /channel/UC..., /c/name, /user/name).
-        if (isYouTubeChannelPage(tabUrl)) {
-            channelPageUrl = tabUrl;
-            document.getElementById('addChannelSection').style.display = 'block';
-        }
-    });
-
-    document.getElementById('summarizeBtn').addEventListener('click', () => {
-        const detailLevel = parseInt(document.getElementById('detailLevel').value, 10);
-        const statusDiv = document.getElementById('status');
-        
-        statusDiv.textContent = 'Sending request...';
-        statusDiv.style.color = '#333';
-        document.getElementById('summarizeBtn').disabled = true;
-
-        chrome.runtime.sendMessage({
-            action: 'summarize',
-            url: currentUrl,
-            detail: detailLevel
-        }, (response) => {
-            document.getElementById('summarizeBtn').disabled = false;
-            if (response && response.success) {
-                statusDiv.textContent = 'Success: Processing started!';
-                statusDiv.style.color = 'green';
-            } else {
-                statusDiv.textContent = 'Error: ' + (response ? response.error : 'Unknown error');
-                statusDiv.style.color = 'red';
-            }
-        });
-    });
-
-    // Add This Channel button logic
-    document.getElementById('addChannelBtn').addEventListener('click', () => {
-        const btn = document.getElementById('addChannelBtn');
-        const statusDiv = document.getElementById('addChannelStatus');
-
-        statusDiv.textContent = 'Resolving channel...';
-        statusDiv.style.color = '#333';
+    $('summarizeBtn').onclick = async () => {
+        const btn = $('summarizeBtn');
         btn.disabled = true;
-
-        chrome.runtime.sendMessage({
-            action: 'addChannelFromUrlOrId',
-            urlOrId: channelPageUrl
-        }, (response) => {
-            if (response && response.success) {
-                statusDiv.textContent = 'Channel added!';
-                statusDiv.style.color = 'green';
-            } else {
-                btn.disabled = false;
-                statusDiv.textContent = 'Error: ' + (response ? response.error : 'Unknown error');
-                statusDiv.style.color = 'red';
-            }
+        setStatus($('status'), 'Sending…', 'info');
+        const r = await send({
+            action: 'summarize',
+            url: videoUrl,
+            detail: parseInt(document.querySelector('input[name=depth]:checked').value, 10),
+            llm: $('model').value,
         });
-    });
+        if (r.success) {
+            btn.textContent = 'Queued ✓';
+            setStatus($('status'), 'Queued. The summary will be emailed when it\'s ready.', 'ok');
+        } else {
+            btn.disabled = false;
+            setStatus($('status'), r.error, 'err');
+        }
+    };
 
-    // Add Manage Channels button logic
-    document.getElementById('channelsBtn').addEventListener('click', () => {
-        chrome.tabs.create({ url: chrome.runtime.getURL('channels.html') });
-    });
+    $('addChannelBtn').onclick = async () => {
+        const btn = $('addChannelBtn');
+        btn.disabled = true;
+        setStatus($('addChannelStatus'), 'Resolving channel…', 'info');
+        const r = await send({ action: 'addChannelFromUrlOrId', urlOrId: tab.url });
+        if (r.success) {
+            btn.textContent = 'Channel added ✓';
+            setStatus($('addChannelStatus'), r.data.channel_name ? `Now following ${r.data.channel_name}.` : 'Channel added.', 'ok');
+        } else {
+            btn.disabled = false;
+            setStatus($('addChannelStatus'), r.error, 'err');
+        }
+    };
 });

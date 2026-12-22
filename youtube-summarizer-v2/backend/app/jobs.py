@@ -148,8 +148,17 @@ def process_job(job: dict) -> str:
         rl_note = gate.rate_limit_note()
         if rl_note:
             reason = f"[rate-limited] {reason} — {rl_note}"
-        subject = ("Rate-Limited (No Transcript): " if rl_note else "Missing Transcript: ") + meta["title"]
         events.log("warn", "job", f"no transcript: {reason}"[:1500], video_id=video_id, job_id=job.get("id"))
+        # Gemini can read the video itself. A Claude job only uses it if Claude->Gemini fallback is on.
+        if choice.resolve(job.get("llm")).provider == "gemini" or choice.fallback_enabled():
+            try:
+                return process_job_fallback(job, why="no transcript")
+            except LLMRateLimited:
+                raise
+            except Exception as e:  # noqa: BLE001 - record it below instead of re-fetching from YouTube
+                reason = f"{reason}; direct Gemini video summary also failed — {type(e).__name__}: {e}"
+                events.log("error", "job", reason[:1500], video_id=video_id, job_id=job.get("id"))
+        subject = ("Rate-Limited (No Transcript): " if rl_note else "Missing Transcript: ") + meta["title"]
         repos.set_video_status(video_id, "failed", reason)
         send_failure_email(subject=subject, error_message=reason,
                            stage="transcript", video_id=video_id, job=job, meta=meta)
@@ -263,7 +272,7 @@ def _handle_unreadable(job: dict, title: str, err: Exception, *, stage: str) -> 
     return JobResult.FAILED
 
 
-def process_job_fallback(job: dict) -> str:
+def process_job_fallback(job: dict, why: str = "main fetch path unavailable") -> str:
     """Same job, but without touching YouTube: Gemini reads the video from its URL.
     Used while the main fetch path is suspended, and for the video(s) that tripped a
     block check. No transcript is stored for these, so search/quiz work off the
@@ -277,7 +286,7 @@ def process_job_fallback(job: dict) -> str:
     title = video.get("title") or video_id
     channel = video.get("channel_name")
     repos.set_video_status(video_id, "fetching")
-    events.log("info", "job", "using direct Gemini video summary (main fetch path unavailable)"
+    events.log("info", "job", f"using direct Gemini video summary ({why})"
                + (" — Claude was selected but can't read a video, so Gemini is used"
                   if choice.resolve(job.get("llm")).provider == "claude" else ""),
                video_id=video_id, job_id=job.get("id"))

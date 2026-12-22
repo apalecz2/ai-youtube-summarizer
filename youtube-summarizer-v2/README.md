@@ -18,8 +18,8 @@ This is a ground-up rewrite of [`../youtube-summary-service`](../youtube-summary
   browse, read, search, and generate **multiple-choice quizzes** on any video.
   Email alerts remain a core feature and now link straight to the web app.
 - **Channel & filter management + instant summarize (item 5).** Per-channel title
-  filters and paste-a-URL instant summaries that jump the queue. (The v1 browser
-  extension in `../extension` is deprecated and doesn't work with v2.)
+  filters and paste-a-URL instant summaries that jump the queue. The Chrome
+  extension in `../extension` does the same from YouTube itself (right-click or toolbar).
 - **Intelligent global backoff (item 6).** Every YouTube call goes through one
   gate. When two different videos in a row are rejected (HTTP 429, sign-in
   prompts, …), the yt-dlp path is paused (1 day, escalating 2 → 4 → 7 days on

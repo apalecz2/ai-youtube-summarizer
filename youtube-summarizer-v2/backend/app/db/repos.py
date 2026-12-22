@@ -660,6 +660,17 @@ def prune_jobs(keep_done_after: int) -> int:
         return cur.rowcount
 
 
+def expedite_pending_job(video_id: str, *, priority: int, detail_level: int, llm: Optional[str]) -> bool:
+    """A manual request for a video that already has a pending (e.g. discovered,
+    scheduled for later) job: make that job due now with the request's settings."""
+    with db() as conn:
+        return conn.execute(
+            """UPDATE fetch_jobs SET scheduled_at=?, priority=MAX(priority, ?), detail_level=?, send_email=1, llm=?
+               WHERE video_id=? AND status='pending'""",
+            (_now(), priority, detail_level, llm, video_id),
+        ).rowcount > 0
+
+
 def has_pending_job(video_id: str) -> bool:
     with db() as conn:
         return conn.execute(

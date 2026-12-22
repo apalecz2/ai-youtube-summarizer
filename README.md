@@ -58,9 +58,10 @@ So I rewrote it. **v2** (in [`youtube-summarizer-v2/`](youtube-summarizer-v2)) i
 - **System page:** health checks, Gemini usage for the day, the job queue, an event log, a per-video trace of everything that happened to it, and a one-click fix for stuck jobs
 - Failed videos show up under "Needs attention", where I can retry or dismiss them
 
-### **Browser Extension (deprecated)**
-- [`extension/`](extension) is the Chrome extension I made for v1 (channel/filter management and right-click summarize)
-- It hasn't been updated for v2 and doesn't work with it anymore. Everything it did is in the web app now, so I'm leaving it in the repo for reference only
+### **Browser Extension**
+- [`extension/`](extension) is a Chrome extension for v2: right-click any video link or thumbnail to summarize it, or use the toolbar popup on a video page (it's greyed out on other sites)
+- Both show which model will be used and let me pick a different one, plus the summary depth. It can also add a channel and manage channels and filters
+- Setup: `chrome://extensions` → Developer mode → **Load unpacked** → pick `extension/`. In its settings, enter the server's Tailscale address (e.g. `http://mini-pc.your-tailnet.ts.net:8000`) and `API_AUTH_TOKEN` (not needed with `AUTH_DISABLED=true`)
 
 ---
 
@@ -231,7 +232,7 @@ curl -X POST http://localhost:8000/api/summarize \
 │   ├── Dockerfile             builds the frontend, then the Python image that serves both
 │   └── docker-compose.yml
 ├── youtube-summary-service/   v1, kept for reference
-├── extension/                 v1 Chrome extension (deprecated, doesn't work with v2)
+├── extension/                 Chrome extension (right-click / toolbar summarize)
 ├── client/                    old static HTML test client from v1
 ├── docs/                      Gmail OAuth setup notes
 └── Version2.md                the original feature list I wrote for v2

@@ -53,6 +53,8 @@ class Worker:
     def __init__(self) -> None:
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
+        self._wake = asyncio.Event()  # set by stop() and nudge(): ends the current _sleep early
+        self._loop: asyncio.AbstractEventLoop | None = None
         # Updated at the top of every loop iteration. Lets /api/status (and
         # anyone reading logs) tell "alive but idle/blocked" apart from "the
         # loop died and nobody noticed" — see the incident this guards against
@@ -63,6 +65,7 @@ class Worker:
     def start(self) -> None:
         if self._task is None or self._task.done():
             self._stop.clear()
+            self._loop = asyncio.get_running_loop()
             self._last_heartbeat = time.time()
             self._task = asyncio.create_task(self._run(), name="yt-worker")
             self._task.add_done_callback(self._on_task_done)
@@ -84,6 +87,7 @@ class Worker:
 
     async def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         if self._task:
             try:
                 await asyncio.wait_for(self._task, timeout=10)
@@ -96,12 +100,19 @@ class Worker:
     def seconds_since_heartbeat(self) -> float | None:
         return (time.time() - self._last_heartbeat) if self._last_heartbeat else None
 
+    def nudge(self) -> None:
+        """A manual request was queued: skip the idle poll / inter-job jitter so it
+        runs right away. Safe to call from the API's worker threads."""
+        if self._loop and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._wake.set)
+
     async def _sleep(self, seconds: float) -> None:
-        """Interruptible sleep so shutdown is prompt."""
+        """Interruptible sleep so shutdown (and manual requests) are prompt."""
         try:
-            await asyncio.wait_for(self._stop.wait(), timeout=seconds)
+            await asyncio.wait_for(self._wake.wait(), timeout=seconds)
         except asyncio.TimeoutError:
             pass
+        self._wake.clear()
 
     async def _run(self) -> None:
         events.log("info", "worker", "worker loop started")

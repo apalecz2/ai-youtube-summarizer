@@ -1,60 +1,62 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <title>Manage YouTube Channels</title>
+  <meta charset="utf-8">
+  <title>Summarizer · Channels</title>
+  <link rel="stylesheet" href="ui.css">
   <style>
-    body { font-family: sans-serif; padding: 20px; max-width: 540px; margin: auto; }
-    .page-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ccc; padding-bottom: 5px; margin-bottom: 5px; }
-    h2 { border-bottom: none; padding-bottom: 0; margin: 0; }
-    .settings-btn { background: none; border: 1px solid #ccc; color: #555; padding: 5px 10px; cursor: pointer; border-radius: 4px; font-size: 13px; }
-    .settings-btn:hover { background: #f0f0f0; }
-    .channel-list { list-style: none; padding: 0; margin-top: 20px; }
-    .channel-item { padding: 10px; border-bottom: 1px solid #eee; }
-    .channel-row { display: flex; justify-content: space-between; align-items: center; }
-    .channel-info { display: flex; flex-direction: column; overflow: hidden; margin-right: 10px;}
-    .channel-name { font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
-    .channel-id { font-size: 12px; color: #666; }
-    .channel-buttons { display: flex; gap: 6px; flex-shrink: 0; }
-    .delete-btn { background-color: #dc3545; color: white; border: none; padding: 5px 10px; cursor: pointer; border-radius: 4px; }
-    .delete-btn:hover { background-color: #c82333; }
-    .filters-btn { background-color: #6c757d; color: white; border: none; padding: 5px 10px; cursor: pointer; border-radius: 4px; }
-    .filters-btn:hover { background-color: #5a6268; }
-    .add-channel { margin-top: 20px; display: flex; gap: 10px; }
-    .add-channel input { flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px; }
-    .add-btn { background-color: #28a745; color: white; border: none; padding: 8px 15px; cursor: pointer; border-radius: 4px; }
-    .add-btn:hover { background-color: #218838; }
-    #status { margin-top: 10px; font-size: 14px; min-height: 20px; }
+    body { padding: 48px 20px; }
+    .wrap { max-width: 640px; margin: 0 auto; }
+    .page-header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+    .page-header img { width: 36px; height: 36px; }
+    .page-header h2 { font-size: 20px; }
+    .add-channel { display: flex; gap: 8px; padding: 12px; }
+    .add-channel button { white-space: nowrap; }
+    .channel-list { list-style: none; padding: 0; margin: 16px 0 0; overflow: hidden; }
+    .channel-item { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .channel-item:last-child { border-bottom: 0; }
+    .channel-item.empty-state { color: var(--muted); text-align: center; padding: 28px; }
+    .channel-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .channel-info { display: flex; flex-direction: column; min-width: 0; }
+    .channel-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .channel-id { font-size: 11.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .channel-buttons { display: flex; gap: 4px; flex-shrink: 0; }
 
-    /* Per-channel filter panel */
-    .filters-panel { margin-top: 10px; padding: 10px; background: #f8f9fa; border: 1px solid #e3e6ea; border-radius: 4px; }
+    .filters-panel { margin-top: 12px; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
     .filters-panel.hidden { display: none; }
-    .filters-hint { font-size: 12px; color: #666; margin: 0 0 8px; }
+    .filters-hint { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
     .filter-list { list-style: none; padding: 0; margin: 0 0 10px; }
-    .filter-rule { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: 13px; }
-    .filter-rule .tag { font-weight: bold; text-transform: uppercase; font-size: 11px; padding: 1px 6px; border-radius: 3px; margin-right: 6px; color: #fff; }
-    .filter-rule .tag.include { background: #28a745; }
-    .filter-rule .tag.exclude { background: #dc3545; }
-    .filter-remove { background: none; border: none; color: #dc3545; cursor: pointer; font-size: 16px; line-height: 1; }
+    .filters-empty { font-size: 12.5px; color: var(--muted); }
+    .filter-rule { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; }
+    .filter-rule .tag { font-weight: 600; text-transform: uppercase; font-size: 10px; letter-spacing: .05em; padding: 2px 7px; border-radius: 999px; margin-right: 8px; }
+    .filter-rule .tag.include { background: rgba(63,191,111,.15); color: var(--good); }
+    .filter-rule .tag.exclude { background: rgba(255,107,107,.15); color: var(--bad); }
+    .filter-remove { padding: 0 8px; font-size: 16px; }
+    .filter-remove:hover:not(:disabled) { color: var(--bad); }
     .add-filter { display: flex; gap: 6px; align-items: center; }
-    .add-filter select, .add-filter input { padding: 6px; border: 1px solid #ccc; border-radius: 4px; }
+    .add-filter select { width: auto; }
     .add-filter input { flex: 1; }
-    .add-filter button { background-color: #007bff; color: white; border: none; padding: 6px 10px; cursor: pointer; border-radius: 4px; }
-    .add-filter button:hover { background-color: #0069d9; }
+    .add-filter button { white-space: nowrap; }
   </style>
 </head>
 <body>
-  <div class="page-header">
-    <h2>Manage Polled Channels</h2>
-    <button id="settingsBtn" class="settings-btn">Settings</button>
+  <div class="wrap">
+    <div class="page-header">
+      <img src="icons/icon128.png" alt="">
+      <div>
+        <h2>Channels</h2>
+        <div class="muted">New uploads from these channels are summarized automatically.</div>
+      </div>
+      <span class="spacer"></span>
+      <button id="settingsBtn">Settings</button>
+    </div>
+    <div class="card add-channel">
+      <input type="text" id="newChannelId" placeholder="Channel link, @handle, or ID (UC…)" aria-label="Channel to add">
+      <button id="addBtn" class="btn-primary">Add channel</button>
+    </div>
+    <div id="status" class="status" role="status"></div>
+    <ul id="channelList" class="card channel-list"></ul>
   </div>
-  <div class="add-channel">
-    <input type="text" id="newChannelId" placeholder="Enter Channel ID (UC...) or Link" />
-    <button id="addBtn" class="add-btn">Add Channel</button>
-  </div>
-  <div id="status"></div>
-  <ul id="channelList" class="channel-list">
-    <!-- Channels will be populated here -->
-  </ul>
   <script src="channels.js"></script>
 </body>
 </html>

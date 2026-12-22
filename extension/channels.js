@@ -31,7 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function showStatus(message, isError = false) {
     const statusDiv = document.getElementById('status');
     statusDiv.textContent = message;
-    statusDiv.style.color = isError ? 'red' : 'green';
+    statusDiv.className = 'status ' + (isError ? 'err' : 'ok');
     
     // Only clear success messages automatically
     if (!isError) {
@@ -48,11 +48,13 @@ function loadChannels() {
             list.innerHTML = '';
             
             if (!response.data || !response.data.channels || response.data.channels.length === 0) {
-                list.innerHTML = '<li class="channel-item">No channels added yet.</li>';
+                list.innerHTML = '<li class="channel-item empty-state">No channels yet. Add one above, or right-click a channel link on YouTube.</li>';
                 return;
             }
 
-            for (const channelId of response.data.channels) {
+            // v2 returns {channel_id, channel_name, ...}; v1 returned bare IDs.
+            for (const channel of response.data.channels) {
+                const channelId = channel.channel_id || channel;
                 const li = document.createElement('li');
                 li.className = 'channel-item';
 
@@ -61,7 +63,7 @@ function loadChannels() {
 
                 const nameSpan = document.createElement('span');
                 nameSpan.className = 'channel-name';
-                nameSpan.textContent = "Loading...";
+                nameSpan.textContent = channel.channel_name || 'Loading…';
 
                 const idSpan = document.createElement('span');
                 idSpan.className = 'channel-id';
@@ -79,12 +81,12 @@ function loadChannels() {
                 filtersPanel.className = 'filters-panel hidden';
 
                 const filtersBtn = document.createElement('button');
-                filtersBtn.className = 'filters-btn';
+                filtersBtn.className = 'btn-ghost';
                 filtersBtn.textContent = 'Filters';
                 filtersBtn.onclick = () => toggleFilters(channelId, filtersPanel, filtersBtn);
 
                 const deleteBtn = document.createElement('button');
-                deleteBtn.className = 'delete-btn';
+                deleteBtn.className = 'btn-ghost btn-danger';
                 deleteBtn.textContent = 'Remove';
                 deleteBtn.onclick = () => removeChannel(channelId);
 
@@ -98,8 +100,8 @@ function loadChannels() {
                 li.appendChild(filtersPanel);
                 list.appendChild(li);
 
-                // Fetch the name asynchronously
-                fetchChannelName(channelId).then(name => {
+                // Server didn't know the name: scrape it from YouTube.
+                if (!channel.channel_name) fetchChannelName(channelId).then(name => {
                     nameSpan.textContent = name;
                 }).catch(err => {
                     nameSpan.textContent = "Unknown Channel";
@@ -166,9 +168,8 @@ function renderFilterPanel(channelId, panel) {
         list.className = 'filter-list';
         if (rules.length === 0) {
             const empty = document.createElement('li');
-            empty.style.fontSize = '13px';
-            empty.style.color = '#666';
-            empty.textContent = 'No filters -- all videos pass.';
+            empty.className = 'filters-empty';
+            empty.textContent = 'No filters: all videos pass.';
             list.appendChild(empty);
         } else {
             for (const rule of rules) {
@@ -183,7 +184,7 @@ function renderFilterPanel(channelId, panel) {
                 label.appendChild(document.createTextNode(`${rule.field} ${rule.match_type} "${rule.value}"`));
 
                 const removeBtn = document.createElement('button');
-                removeBtn.className = 'filter-remove';
+                removeBtn.className = 'btn-ghost filter-remove';
                 removeBtn.textContent = '×';
                 removeBtn.title = 'Remove rule';
                 removeBtn.onclick = () => removeFilter(rule.id, channelId, panel);
@@ -212,7 +213,8 @@ function renderFilterPanel(channelId, panel) {
         valueInput.placeholder = 'word or phrase in title';
 
         const addBtn = document.createElement('button');
-        addBtn.textContent = 'Add';
+        addBtn.className = 'btn-primary';
+        addBtn.textContent = 'Add rule';
         const submit = () => {
             const value = valueInput.value.trim();
             if (!value) return;
