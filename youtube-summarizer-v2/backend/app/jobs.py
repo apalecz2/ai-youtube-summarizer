@@ -96,7 +96,7 @@ def process_job(job: dict) -> str:
         events.log("info", "job", "skipped: currently live", video_id=video_id, job_id=job.get("id"))
         return JobResult.SKIPPED
     duration = meta["duration"] or 0
-    if 0 < duration < config.MIN_DURATION_SECONDS:
+    if 0 < duration < choice.settings()["min_duration_seconds"]:
         repos.set_video_status(video_id, "skipped", f"short ({duration}s)")
         events.log("info", "job", f"skipped: short ({duration}s)", video_id=video_id, job_id=job.get("id"))
         return JobResult.SKIPPED
@@ -305,7 +305,7 @@ def process_job_fallback(job: dict, why: str = "main fetch path unavailable") ->
             raise   # network / 5xx etc.: let the worker retry the job
         repos.update_video_metadata(video_id, duration=duration)
 
-    if 0 < duration < config.MIN_DURATION_SECONDS:
+    if 0 < duration < choice.settings()["min_duration_seconds"]:
         repos.set_video_status(video_id, "skipped", f"short ({duration}s)")
         events.log("info", "job", f"skipped: short ({duration}s)", video_id=video_id, job_id=job.get("id"))
         return JobResult.SKIPPED

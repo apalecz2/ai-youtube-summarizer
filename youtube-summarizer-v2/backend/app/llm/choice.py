@@ -25,6 +25,8 @@ DEFAULTS: dict[str, Any] = {
     # If a Claude call fails (runner down, plan limit hit, …) retry it on Gemini
     # instead of holding/failing the job.
     "claude_fallback_to_gemini": True,
+    # Not an LLM choice, but it shares this live-settings store. 0 = no minimum.
+    "min_duration_seconds": config.MIN_DURATION_SECONDS,
 }
 
 

@@ -264,11 +264,12 @@ export interface VideoTrace {
   events: AppEvent[];
 }
 
-/** Live LLM settings (Settings page). An LLM "spec" is "gemini", "claude" or "claude:<model>". */
+/** Live settings (Settings page). An LLM "spec" is "gemini", "claude" or "claude:<model>". */
 export interface LLMSettings {
   llm_provider: "gemini" | "claude";
   claude_model: string;
   claude_fallback_to_gemini: boolean;
+  min_duration_seconds: number;
 }
 
 export interface SettingsResponse {

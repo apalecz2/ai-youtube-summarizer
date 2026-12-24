@@ -52,7 +52,7 @@ def _config_snapshot() -> dict:
         "suspect_timeout_minutes": config.SUSPECT_TIMEOUT_MINUTES,
         "gemini_models": provider.MODELS,
         "gemini_tpm_budget": config.GEMINI_INPUT_TOKENS_PER_MINUTE * config.GEMINI_TPM_SAFETY_PERCENT // 100,
-        "min_duration_seconds": config.MIN_DURATION_SECONDS,
+        "min_duration_seconds": choice.settings()["min_duration_seconds"],
         "max_duration_seconds": config.MAX_DURATION_SECONDS,
         "cookies_file": config.YTDLP_COOKIES_FILE or None,
         "cookies": cookies,

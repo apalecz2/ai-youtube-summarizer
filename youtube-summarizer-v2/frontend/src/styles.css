@@ -308,7 +308,7 @@ table.kv td:first-child { width: 220px; }
 
 /* ── Settings ── */
 .settings-grid { display: grid; grid-template-columns: 140px 1fr; gap: 16px; align-items: center; margin: 18px 0; font-size: 14px; }
-.settings-grid select { justify-self: start; max-width: 100%; }
+.settings-grid select, .settings-grid input[type=number] { justify-self: start; max-width: 100%; }
 
 /* ── Login ── */
 .login img { display: block; margin: 0 auto 16px; }

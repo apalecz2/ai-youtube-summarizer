@@ -1,6 +1,7 @@
-"""Live app settings (the UI's Settings page). Currently: which LLM does the work.
+"""Live app settings (the UI's Settings page). Which LLM does the work, and
+the shortest video worth summarizing.
 
-Saved to the DB and read on every LLM call, so a change applies to the next
+Saved to the DB and read on every use, so a change applies to the next
 summary/quiz without a restart. Jobs pinned to a model (a manual summarize with a
 model picked beside the URL) keep that model regardless.
 """
@@ -22,6 +23,7 @@ class SettingsUpdate(BaseModel):
     llm_provider: Optional[str] = None
     claude_model: Optional[str] = None
     claude_fallback_to_gemini: Optional[bool] = None
+    min_duration_seconds: Optional[int] = None
 
 
 def _view() -> dict:
@@ -67,9 +69,12 @@ def update_settings(body: SettingsUpdate):
         if len(model) > 100 or any(c.isspace() for c in model):
             raise HTTPException(status_code=400, detail="invalid claude_model")
         changes["claude_model"] = model
+    if not 0 <= changes.get("min_duration_seconds", 0) <= config.MAX_DURATION_SECONDS:
+        raise HTTPException(status_code=400,
+                            detail=f"Minimum length must be between 0 and {config.MAX_DURATION_SECONDS} seconds")
     if changes:
         repos.set_settings(changes)
-        events.log("info", "settings", "LLM settings changed: "
+        events.log("info", "settings", "settings changed: "
                    + ", ".join(f"{k}={v}" for k, v in changes.items()))
     return _view()
 

@@ -156,7 +156,7 @@ VIDEO_SEGMENT_TOKENS = _int("VIDEO_SEGMENT_TOKENS", 120_000)
 APP_BASE_URL = os.getenv("APP_BASE_URL", "").rstrip("/")
 
 # Skip rules (seconds). Mirrors v1 thresholds.
-MIN_DURATION_SECONDS = _int("MIN_DURATION_SECONDS", 60)        # below = Short
+MIN_DURATION_SECONDS = _int("MIN_DURATION_SECONDS", 60)        # below = Short; default until saved on the Settings page
 MAX_DURATION_SECONDS = _int("MAX_DURATION_SECONDS", 18000)     # above = too long for auto-poll
 
 # Frontend served from this dir if present (built React SPA).

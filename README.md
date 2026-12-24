@@ -25,7 +25,7 @@ So I rewrote it. **v2** (in [`youtube-summarizer-v2/`](youtube-summarizer-v2)) i
 - Checks each channel's public RSS feed every 30 minutes to find new uploads (lightweight, no video data needed)
 - Per-channel title filters (only include or exclude videos whose title contains certain words)
 - Only processes uploads that come out *after* a channel is added, so adding a channel doesn't trigger a huge backfill
-- Skips Shorts (< 60s), live streams and anything over 5 hours, and retries upcoming premieres once they've aired
+- Skips Shorts (< 60s by default, adjustable on the Settings page), live streams and anything over 5 hours, and retries upcoming premieres once they've aired
 
 ### **Paced Fetching**
 - New videos aren't fetched right away. Each one is scheduled at a random time within the next ~30 minutes, so a channel dropping several videos at once doesn't turn into a burst of requests

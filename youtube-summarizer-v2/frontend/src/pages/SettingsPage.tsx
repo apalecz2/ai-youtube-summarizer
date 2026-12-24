@@ -1,5 +1,5 @@
 /**
- * Live settings. Changes save immediately and apply to the next LLM call (no
+ * Live settings. Changes save immediately and apply to the next summary (no
  * restart). Videos queued with a model picked beside the URL keep that model.
  */
 import { useEffect, useState } from "react";
@@ -17,14 +17,24 @@ export default function SettingsPage() {
     api.getSettings().then(setData).catch((e) => setErr((e as Error).message));
   }, []);
 
-  async function save(patch: Partial<LLMSettings>) {
+  async function save(patch: Partial<LLMSettings>): Promise<boolean> {
     try {
       const r = await api.saveSettings(patch);
       setData(r);
-      toast(`Saved. New summaries will use ${r.effective.label}.`);
+      toast(patch.min_duration_seconds === undefined
+        ? `Saved. New summaries will use ${r.effective.label}.`
+        : "Saved. Applies to the next video processed.");
+      return true;
     } catch (e) {
       toastError(e);
+      return false;
     }
+  }
+
+  async function saveMinDuration(input: HTMLInputElement, saved: number) {
+    const value = input.valueAsNumber;
+    if (value === saved) return;
+    if (!Number.isInteger(value) || !(await save({ min_duration_seconds: value }))) input.value = String(saved);
   }
 
   async function checkClaude() {
@@ -111,6 +121,20 @@ export default function SettingsPage() {
           videos are summarized by Gemini straight from their URL whatever is selected here, because Claude
           can’t watch a video.
         </p>
+      </div>
+
+      <div className="card">
+        <h2>Video length</h2>
+        <p className="muted" id="min-duration-help">
+          Videos shorter than this are skipped, including ones you submit yourself. 0 means no minimum.
+        </p>
+        <div className="settings-grid">
+          <label htmlFor="min-duration">Minimum length (seconds)</label>
+          <input id="min-duration" type="number" min={0} step={1} aria-describedby="min-duration-help"
+                 defaultValue={s.min_duration_seconds}
+                 onBlur={(e) => saveMinDuration(e.currentTarget, s.min_duration_seconds)}
+                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+        </div>
       </div>
 
       <div className="card">
